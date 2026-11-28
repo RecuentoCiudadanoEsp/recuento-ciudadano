@@ -175,9 +175,9 @@ verificarse, como mucho `FOTOS_LEIDAS_POR_VERSION` fotos (3) con las mismas cifr
 vez. El formulario tampoco gasta lectura en mesas verificadas. Así todo el cupo va a mesas sin verificar.
 
 **Ninguna foto se publica sin lectura automática o revisión manual.** Mientras una foto no se ha leído, no se publica
-(sus cifras cuentan igual). El cron lee hasta `IA_POR_MINUTO` (300) por minuto, `IA_PARALELO` (30) a la vez, primero las de
+(sus cifras cuentan igual). El cron lee hasta `IA_POR_MINUTO` (300) por minuto, `IA_PARALELO` (50) a la vez, primero las de
 mesas verificadas (son las que se publicarían), y va aparte del recálculo del mapa: una lectura lenta no retrasa los
-resultados. Si el servicio de lectura está saturado, la foto vuelve a la lista sin gastar ningún intento ni nada del tope. Antes de leer cada foto
+resultados. Si el servicio de lectura está saturado, la foto vuelve a la lista sin gastar ningún intento ni nada del tope. El tope se mira una vez por tarea: si ya se ha alcanzado, las fotos pasan de golpe a la cola de revisión manual, sin leerlas una a una. Antes de leer cada foto
 la marca como «leyendo», para que dos tareas que coincidan en el tiempo no la lean dos veces. Si el modelo contesta algo
 que no se puede leer, se vuelve a intentar en los minutos siguientes, hasta 6 veces; después, o si se llega al tope de
 lecturas, la foto queda en la cola **Fotos aún sin leer** del panel para aprobarla a mano (las fotos de mesas verificadas

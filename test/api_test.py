@@ -354,6 +354,20 @@ if __name__ == "__main__":
     get("/admin/api/aprobar_foto", admin=True, method="POST", body={"hash": rc["hash"]}); cron()
     s, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == m6)
     check("al aprobarla a mano, se publica (solo esa)", {f["h"]: f["pub"] for f in mm["fotos"]} == {rc["hash"]: 1, rd["hash"]: 0}, [(f["h"][:8], f["pub"]) for f in mm["fotos"]])
+    # ---- Con el tope de lecturas alcanzado, las fotos pasan de golpe a la revisión manual (sin intentar leerlas una a una)
+    import subprocess
+    sql = lambda q: subprocess.run(["npx", "wrangler", "d1", "execute", "recuento", "--local", "-c", "wrangler.toml", "--command", q], capture_output=True, text=True)
+    s, st = get("/admin/api/estadisticas", admin=True); tope = st["tope_lecturas_ia"]
+    sql(f"INSERT INTO contador (clave, n) VALUES ('lecturas_ia', {tope}) ON CONFLICT(clave) DO UPDATE SET n = {tope}")
+    m7 = [m[0] for m in json.load(open("public/data/mesas/12.json"))["mesas"] if not m[0].startswith("12-002-")][64]
+    s, re1 = post_envio(cifras_ain(), variante=701, ip="10.70.0.1", mesa=m7); s, re2 = post_envio(cifras_ain(), variante=702, ip="10.70.0.2", mesa=m7); cron(); cron()
+    s, q = get("/admin/api/mesa?id=" + m7, admin=True)
+    check("con el tope alcanzado, las fotos quedan como «omitidas» sin leer", all(e["ia_estado"] == "omitida" for e in q["mesas"][0]["envios"]), [e["ia_estado"] for e in q["mesas"][0]["envios"]])
+    s, q = get("/admin/api/cola?estado=sin_leer", admin=True)
+    check("y van a la cola «Fotos aún sin leer» para aprobarlas a mano", any(x["mesa_id"] == m7 for x in q["mesas"]))
+    s, st2 = get("/admin/api/estadisticas", admin=True)
+    check("el contador no pasa del tope", st2["lecturas_ia"] == tope, (st2["lecturas_ia"], tope))
+    sql("UPDATE contador SET n = 0 WHERE clave = 'lecturas_ia'")
     # ---- Un acta fotografiada con luz cálida (bombilla, farola) sigue pareciendo un acta
     import tempfile
     im = ImageOps.exif_transpose(Image.open(ACTA)).convert("RGB"); R, G, B = im.split()

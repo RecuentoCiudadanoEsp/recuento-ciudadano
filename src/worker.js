@@ -155,12 +155,18 @@ async function recibirEnvio(req, env) {
   const t = ahora(); const desde = t - 10 * 60 * 1000;
   const ipHash = await huellaIP(env, ip);
   const disp = String(d.dispositivo || "").slice(0, 64) || "sin-id";
+  // Los recuentos solo necesitan saber si se llega al límite, así que se cuenta como mucho hasta él: una conexión compartida
+  // por muchas personas (las de las operadoras móviles) no obliga a recorrer miles de envíos en cada envío nuevo.
+  // Con un límite de 1.000.000 o más (versión de pruebas) la regla está desactivada y no se cuenta nada.
+  const hasta = (k, def) => Number(env[k] || def);
+  const contar = (sql, limite, ...args) => limite >= 1_000_000 ? env.DB.prepare("SELECT 0 AS n")
+    : env.DB.prepare(`SELECT COUNT(*) AS n FROM (${sql} LIMIT ?)`).bind(...args, limite);
   const [dup, nIp, nDisp, mesasDisp, mesasRed] = await env.DB.batch([
     env.DB.prepare("SELECT 1 AS x FROM envios WHERE hash = ?").bind(hash),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM envios WHERE ip_hash = ? AND ts > ?").bind(ipHash, desde),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM envios WHERE dispositivo = ? AND ts > ?").bind(disp, desde),
-    env.DB.prepare("SELECT COUNT(DISTINCT mesa_id) AS n FROM envios WHERE dispositivo = ? AND ts > ?").bind(disp, t - 30 * 60 * 1000),
-    env.DB.prepare("SELECT COUNT(DISTINCT mesa_id) AS n FROM envios WHERE ip_hash = ? AND ts > ?").bind(ipHash, t - 60 * 60 * 1000),
+    contar("SELECT 1 FROM envios WHERE ip_hash = ? AND ts > ?", hasta("MAX_ENVIOS_IP_10MIN", 300), ipHash, desde),
+    contar("SELECT 1 FROM envios WHERE dispositivo = ? AND ts > ?", hasta("MAX_ENVIOS_DISPOSITIVO_10MIN", 10), disp, desde),
+    contar("SELECT DISTINCT mesa_id FROM envios WHERE dispositivo = ? AND ts > ?", hasta("MAX_MESAS_DISPOSITIVO_30MIN", 8), disp, t - 30 * 60 * 1000),
+    contar("SELECT DISTINCT mesa_id FROM envios WHERE ip_hash = ? AND ts > ?", hasta("MAX_MESAS_RED_HORA", 8), ipHash, t - 60 * 60 * 1000),
   ]);
   if (dup.results.length) return json({ ok: true, ya_enviada: true, hash, mesa_id: mesa.id, avisos: [], foto_en_revision: false });
   if (nIp.results[0].n >= Number(env.MAX_ENVIOS_IP_10MIN || 300) || nDisp.results[0].n >= Number(env.MAX_ENVIOS_DISPOSITIVO_10MIN || 10))
@@ -999,7 +1005,7 @@ export function letraANumero(t) {
 }
 async function leerConIA(env, fotoBuf, prov, modeloPedido) {
   const modelo = modeloPedido || env.MODELO_IA || MODELO_IA;
-  const cands = (await env.DB.prepare("SELECT codigo, siglas, denominacion FROM candidaturas WHERE prov = ? ORDER BY orden").bind(prov).all()).results;
+  const cands = await candidaturasDe(env, prov);
   const lista = cands.map((c, i) => `${i + 1}. ${c.denominacion || c.siglas} (${c.siglas})`).join("\n");
   const prompt = `Esta imagen debería ser la foto de un ACTA DE ESCRUTINIO de unas elecciones españolas: un impreso con unas casillas
 de totales arriba y una tabla de candidaturas con los votos rellenados a mano.
@@ -1065,6 +1071,12 @@ ${lista}`;
   if (env.MODO_PRUEBAS === "1") res.bruto = o;                         // respuesta del modelo tal cual, para ajustar la lectura
   return res;
 }
+// Las candidaturas de cada provincia no cambian: se guardan en memoria para no pedirlas a la base con cada foto
+const CANDIDATURAS = new Map();
+async function candidaturasDe(env, prov) {
+  if (!CANDIDATURAS.has(prov)) CANDIDATURAS.set(prov, (await env.DB.prepare("SELECT codigo, siglas, denominacion FROM candidaturas WHERE prov = ? ORDER BY orden").bind(prov).all()).results);
+  return CANDIDATURAS.get(prov);
+}
 // Saca el objeto JSON de la respuesta del modelo. Algunos modelos lo devuelven ya como objeto y otros como texto,
 // a veces con texto alrededor o cortado al final (si se acaban los tokens); en ese caso se recorta a la última fila completa.
 function jsonDeRespuesta(resp) {
@@ -1129,6 +1141,8 @@ async function leerParaFormulario(req, env) {
   return json({ hash, lectura });
 }
 // Lee una foto con la IA y guarda el resultado. Devuelve "hecha", "saturado", "fallo" u "otra" (ya la tenía otra tarea).
+// Suma 1 al contador del tope de lecturas (se manda junto con el resultado, en la misma operación de la base)
+const sumarLectura = (env) => env.DB.prepare("INSERT INTO contador (clave, n) VALUES ('lecturas_ia', 1) ON CONFLICT(clave) DO UPDATE SET n = n + 1");
 async function leerUnaFoto(env, e) {
   // Se reserva antes de leerla («leyendo»): si otra tarea coincide en el tiempo, se la salta y no se lee dos veces
   const reserva = await env.DB.prepare(`UPDATE envios SET ia_estado = 'leyendo', ia_ts = ?, ia_intentos = ia_intentos + 1
@@ -1138,10 +1152,9 @@ async function leerUnaFoto(env, e) {
   try {
     const o = await env.FOTOS.get(`foto/${e.hash}.jpg`);
     if (!o) { await env.DB.prepare("UPDATE envios SET ia_estado = 'error' WHERE hash = ?").bind(e.hash).run(); return "fallo"; }
-    if (!(await hayCupoIA(env))) { await env.DB.batch([env.DB.prepare("UPDATE envios SET ia_estado = 'omitida' WHERE hash = ?").bind(e.hash), recalcular]); return "fallo"; }
-    let l; try { l = await leerConIA(env, await o.arrayBuffer(), e.prov); } catch (err) { if (err.sinCoste) await devolverCupoIA(env); throw err; }
+    const l = await leerConIA(env, await o.arrayBuffer(), e.prov);
     const flags = [...new Set([...JSON.parse(e.flags || "[]"), ...flagsLectura(l)])];
-    await env.DB.batch([env.DB.prepare("UPDATE envios SET ia = ?, ia_estado = 'hecha', flags = ? WHERE hash = ?").bind(JSON.stringify(l), JSON.stringify(flags), e.hash), recalcular]);
+    await env.DB.batch([env.DB.prepare("UPDATE envios SET ia = ?, ia_estado = 'hecha', flags = ? WHERE hash = ?").bind(JSON.stringify(l), JSON.stringify(flags), e.hash), recalcular, sumarLectura(env)]);
     return "hecha";
   } catch (err) {
     console.error("IA cron", err);
@@ -1151,7 +1164,8 @@ async function leerUnaFoto(env, e) {
     }
     const otraVez = reserva.ia_intentos < MAX_INTENTOS_IA;
     // si ya no se vuelve a intentar, se recalcula la mesa para que la foto aparezca en la cola de revisión manual
-    await env.DB.batch([env.DB.prepare("UPDATE envios SET ia_estado = ? WHERE hash = ?").bind(otraVez ? "pendiente" : "error", e.hash), ...(otraVez ? [] : [recalcular])]);
+    // (una respuesta ilegible sí se cobra: cuenta para el tope)
+    await env.DB.batch([env.DB.prepare("UPDATE envios SET ia_estado = ? WHERE hash = ?").bind(otraVez ? "pendiente" : "error", e.hash), sumarLectura(env), ...(otraVez ? [] : [recalcular])]);
     return "fallo";
   }
 }
@@ -1191,6 +1205,21 @@ async function leerPendientesIA(env) {
     if ((verificada && n >= 2) || n >= N) { if (e.ia_estado !== "en_espera") espera.push(e.hash); } else { pend.push(e); leidas.set(k, n + 1); } }
   for (let i = 0; i < espera.length; i += 90) { const h = espera.slice(i, i + 90);
     await env.DB.prepare(`UPDATE envios SET ia_estado = 'en_espera' WHERE hash IN (${h.map(() => "?").join(",")}) AND ia_estado = 'pendiente'`).bind(...h).run(); }
+  // Tope de lecturas: se mira una vez por tarea cuántas quedan. Si no queda ninguna, las fotos pasan de golpe a «omitida»
+  // (cola «Fotos aún sin leer» del panel) en unas pocas operaciones, en vez de una por foto, para no saturar la base.
+  const tope = Number(env.MAX_LECTURAS_IA || 100000);
+  const hechas = (await env.DB.prepare("SELECT COALESCE(MAX(n), 0) AS n FROM contador WHERE clave = 'lecturas_ia'").first()).n;
+  const quedan = Math.max(0, tope - hechas);
+  if (quedan < pend.length) {
+    const sobran = pend.splice(quedan);
+    for (let i = 0; quedan === 0 && i < sobran.length; i += 90) {
+      const lote = sobran.slice(i, i + 90);
+      await env.DB.batch([
+        env.DB.prepare(`UPDATE envios SET ia_estado = 'omitida' WHERE hash IN (${lote.map(() => "?").join(",")}) AND ia_estado IN ('pendiente','forzada','en_espera')`).bind(...lote.map(e => e.hash)),
+        ...[...new Map(lote.map(e => [e.mesa_id, e])).values()].map(e => env.DB.prepare("INSERT INTO pendientes (mesa_id, prov, ts) VALUES (?,?,?) ON CONFLICT(mesa_id) DO UPDATE SET ts = excluded.ts").bind(e.mesa_id, e.prov, ahora())),
+      ]);
+    }
+  }
   let siguiente = 0;
   const lector = async () => {
     while (siguiente < pend.length && ahora() - t0 < 50000) {
