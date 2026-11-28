@@ -165,6 +165,9 @@ if __name__ == "__main__":
     check("repetir la misma foto desde la misma conexión: no da error", denunciar(victima, "10.20.0.1") == 200)
     check("otra foto desde la misma conexión antes de 10 minutos: rechazada", denunciar(pubs[1], "10.20.0.1") == 429)
     check("otra conexión sí puede denunciar esa otra foto", denunciar(pubs[1], "10.20.0.9") == 200)
+    s, q = get("/admin/api/cola?estado=una_denuncia", admin=True)
+    hs = [e["hash"] for x in q["mesas"] for e in x["envios"] if e["denuncias"] >= 1]
+    check("con una sola denuncia ya aparece en «Fotos con alguna denuncia»", victima in hs and pubs[1] in hs, hs)
     s, p = get("/api/public/prov/12.json"); cron(); s, p = get("/api/public/prov/12.json")
     check("una sola red denunciando (aunque repita) no oculta", next(f for x in p["mesas"] for f in x["fotos"] if f["h"] == victima)["pub"] == 1)
     denunciar(victima, "10.20.0.2"); cron(); s, p = get("/api/public/prov/12.json")
