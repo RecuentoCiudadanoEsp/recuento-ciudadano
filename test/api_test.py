@@ -165,7 +165,10 @@ if __name__ == "__main__":
     victima = pubs[0]
     check("primera denuncia de una conexión: aceptada", denunciar(victima, "10.20.0.1") == 200)
     check("repetir la misma foto desde la misma conexión: no da error", denunciar(victima, "10.20.0.1") == 200)
-    check("otra foto desde la misma conexión antes de 10 minutos: rechazada", denunciar(pubs[1], "10.20.0.1") == 429)
+    otras_fotos = [f["h"] for x in p["mesas"] for f in x["fotos"] if f["pub"] and f["h"] != victima]
+    check("hay fotos públicas para probar el límite de denuncias", len(otras_fotos) >= 3, len(otras_fotos))
+    check("2.ª y 3.ª foto desde la misma conexión: aceptadas", denunciar(otras_fotos[1], "10.20.0.1") == 200 and denunciar(otras_fotos[2], "10.20.0.1") == 200)
+    check("4.ª foto desde la misma conexión antes de 10 minutos: rechazada", denunciar(pubs[1], "10.20.0.1") == 429)
     check("otra conexión sí puede denunciar esa otra foto", denunciar(pubs[1], "10.20.0.9") == 200)
     s, q = get("/admin/api/cola?estado=una_denuncia", admin=True)
     hs = [e["hash"] for x in q["mesas"] for e in x["envios"] if e["denuncias"] >= 1]
@@ -378,6 +381,8 @@ if __name__ == "__main__":
     s, pa = get("/api/public/apuntados/28.json"); s2, ra = get("/api/public/apuntados.json")
     check("el cron publica cuántas personas hay en cada colegio", pa["colegios"].get(grande[0]) == 2, pa)
     check("y el resumen de España (personas y colegios con alguien)", ra.get("personas", 0) >= 2 and ra["provincias"].get("28", {}).get("colegios", 0) >= 1, ra)
+    check("el resumen trae el censo de los colegios con alguien y el censo total (para el % del censo)",
+          0 < ra.get("censo", 0) < ra.get("censo_total", 0) and pa.get("censo") == ra["provincias"]["28"]["censo"], {k: ra.get(k) for k in ("censo", "censo_total")})
     check("la lista pública no contiene códigos ni identificadores", a1["codigo"] not in json.dumps(pa) and d1 not in json.dumps(pa) and a1["codigo"] not in json.dumps(ra))
     s, k1 = post_ap("/api/cancelar", {"codigo": a1["codigo"].lower()[:3] + "-" + a1["codigo"].lower()[3:]}, "10.70.0.9")
     check("se cancela con el código (aunque se escriba en minúsculas o con guion)", s == 200 and k1.get("ok") and k1.get("colegio") == grande[0], (s, k1))

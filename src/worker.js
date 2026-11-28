@@ -69,7 +69,7 @@ function config(env) {
   return { nombre: env.NOMBRE || "Recuento Ciudadano", abre: env.ABRE, totales_desde: env.TOTALES_DESDE || env.ABRE,
     turnstile_sitekey: env.TURNSTILE_SITEKEY || "", zonas_difuminado: zonas, modo_pruebas: env.MODO_PRUEBAS === "1", lectura_ia: iaActiva(env),
     apuntarse_hasta: env.APUNTARSE_HASTA || env.ABRE, minutos_entre_apuntados: Number(env.MINUTOS_ENTRE_APUNTADOS || 15),
-    minutos_entre_denuncias: Number(env.DENUNCIAS_MINUTOS || 10) };
+    minutos_entre_denuncias: Number(env.DENUNCIAS_MINUTOS || 10), denuncias_por_conexion: Number(env.DENUNCIAS_POR_CONEXION || 3) };
 }
 const abierto = (env) => env.MODO_PRUEBAS === "1" || ahora() >= Date.parse(env.ABRE);
 // Las cifras de votos y las fotos de las actas no se publican hasta que cierran todos los colegios (también en
@@ -238,7 +238,7 @@ async function servirFotoAdmin(env, tipo, hash) {
 }
 
 // ---------------------------------------------------------------- denuncias
-// Cualquiera puede denunciar una foto publicada (una cada DENUNCIAS_MINUTOS minutos por conexión). Con DENUNCIAS_OCULTAR
+// Cualquiera puede denunciar una foto publicada (hasta DENUNCIAS_POR_CONEXION cada DENUNCIAS_MINUTOS minutos por conexión). Con DENUNCIAS_OCULTAR
 // redes distintas, se oculta sola
 // y pasa a la cola "Fotos sospechosas" del panel. Una foto aprobada en el panel ya no se oculta por denuncias.
 async function recibirDenuncia(req, env) {
@@ -251,11 +251,12 @@ async function recibirDenuncia(req, env) {
   const e = await env.DB.prepare("SELECT mesa_id, prov FROM envios WHERE hash = ?").bind(b.hash).first(); if (!e) return json({ error: "no_encontrado" }, 404);
   // Volver a denunciar la misma foto desde la misma conexión no suma nada: se contesta como si se hubiera enviado.
   if (await env.DB.prepare("SELECT 1 FROM denuncias WHERE hash = ? AND ip_hash = ?").bind(b.hash, ipHash).first()) return json({ ok: true, repetida: true });
-  // Para que nadie pueda ocultar fotos en masa, cada conexión solo puede denunciar una foto cada DENUNCIAS_MINUTOS minutos.
-  const minutos = Number(env.DENUNCIAS_MINUTOS || 10);
-  const ult = await env.DB.prepare("SELECT MAX(ts) AS ts FROM denuncias WHERE ip_hash = ?").bind(ipHash).first();
-  if (ult && ult.ts && t - ult.ts < minutos * 60000)
-    return json({ error: "demasiadas_denuncias", minutos: Math.max(1, Math.ceil((minutos * 60000 - (t - ult.ts)) / 60000)) }, 429);
+  // Para que nadie pueda ocultar fotos en masa, cada conexión puede denunciar como mucho DENUNCIAS_POR_CONEXION fotos cada
+  // DENUNCIAS_MINUTOS minutos. No es una sola porque muchas personas con datos móviles comparten la misma conexión.
+  const minutos = Number(env.DENUNCIAS_MINUTOS || 10), maximo = Number(env.DENUNCIAS_POR_CONEXION || 3);
+  const rec = (await env.DB.prepare("SELECT ts FROM denuncias WHERE ip_hash = ? AND ts > ? ORDER BY ts").bind(ipHash, t - minutos * 60000).all()).results;
+  if (rec.length >= maximo)   // se podrá volver a denunciar cuando la más antigua de esas denuncias salga de la ventana
+    return json({ error: "demasiadas_denuncias", minutos: Math.max(1, Math.ceil((rec[rec.length - maximo].ts + minutos * 60000 - t) / 60000)) }, 429);
   await env.DB.prepare("INSERT OR IGNORE INTO denuncias (hash, ip_hash, ts) VALUES (?,?,?)").bind(b.hash, ipHash, t).run();
   const n = (await env.DB.prepare("SELECT COUNT(*) AS n FROM denuncias WHERE hash = ?").bind(b.hash).first()).n;
   const umbral = Number(env.DENUNCIAS_OCULTAR || 2);
@@ -360,42 +361,61 @@ async function cancelarApuntado(req, env) {
 // Apunta que una provincia ha cambiado, para que el cron rehaga sus cifras de apuntados
 const marcarApuntados = (env, prov, t) => env.DB.prepare("INSERT INTO apuntados_cambios (prov, ts) VALUES (?,?) ON CONFLICT(prov) DO UPDATE SET ts = excluded.ts").bind(prov, t).run();
 // Cada minuto (cron): personas apuntadas por colegio en las provincias que han cambiado, y el resumen de toda España.
-// public/apuntados/PP.json: { prov, generado, mesas, colegios: { id_colegio: personas } }
-// public/apuntados.json:    { generado, personas, colegios, mesas, provincias: { PP: { personas, colegios, mesas } } }
+// public/apuntados/PP.json: { prov, generado, mesas, censo, colegios: { id_colegio: personas } }
+// public/apuntados.json:    { generado, personas, colegios, mesas, censo, censo_total, provincias: { PP: { personas, colegios, mesas, censo } } }
 //   («colegios» = colegios con al menos una persona; el total de colegios de cada provincia está en public/data/colegios/)
 //   («mesas» = mesas de esos colegios: quien se apunta a un colegio puede fotografiar las actas de todas sus mesas)
-const VERSION_APUNTADOS = "2";   // se sube cuando cambia el formato, para que el cron rehaga los archivos aunque no haya cambios
+//   («censo» = electores de esas mesas y «censo_total» = electores de todas las mesas, con el censo de referencia de la
+//    lista de mesas: sirven para dar el porcentaje aproximado del censo que cubren los colegios con alguien apuntado)
+const VERSION_APUNTADOS = "3";   // se sube cuando cambia el formato, para que el cron rehaga los archivos aunque no haya cambios
 export async function publicarApuntados(env) {
   await asegurarTablasApuntados(env);
   const cambios = (await env.DB.prepare("SELECT prov, ts FROM apuntados_cambios").all()).results;
   const resumen = await env.FOTOS.head("public/apuntados.json");
   const alDia = resumen && resumen.customMetadata && resumen.customMetadata.v === VERSION_APUNTADOS;
   if (!cambios.length && alDia) return { provincias: 0 };
-  const mesasProv = {};
+  const mesasProv = {};   // por provincia: { mesas, censo }
   for (const c of cambios) {
     mesasProv[c.prov] = await publicarApuntadosProvincia(env, c.prov);
     await env.DB.prepare("DELETE FROM apuntados_cambios WHERE prov = ? AND ts <= ?").bind(c.prov, c.ts).run();
   }
   const pr = (await env.DB.prepare("SELECT prov, COUNT(*) AS personas, COUNT(DISTINCT colegio) AS colegios FROM apuntados WHERE cancelado IS NULL GROUP BY prov").all()).results;
-  // Las mesas de las provincias que no han cambiado se leen de su archivo; si es del formato antiguo (sin «mesas»), se rehace
+  // Las cifras de las provincias que no han cambiado se leen de su archivo; si es de un formato antiguo, se rehace
   for (const x of pr) if (mesasProv[x.prov] === undefined) {
     const o = await env.FOTOS.get(`public/apuntados/${x.prov}.json`);
     const d = o ? await o.json().catch(() => null) : null;
-    mesasProv[x.prov] = d && typeof d.mesas === "number" ? d.mesas : await publicarApuntadosProvincia(env, x.prov);
+    mesasProv[x.prov] = d && typeof d.mesas === "number" && typeof d.censo === "number" ? { mesas: d.mesas, censo: d.censo } : await publicarApuntadosProvincia(env, x.prov);
   }
-  const provincias = Object.fromEntries(pr.map(x => [x.prov, { personas: x.personas, colegios: x.colegios, mesas: mesasProv[x.prov] || 0 }]));
+  const mp = prov => mesasProv[prov] || { mesas: 0, censo: 0 };
+  const provincias = Object.fromEntries(pr.map(x => [x.prov, { personas: x.personas, colegios: x.colegios, mesas: mp(x.prov).mesas, censo: mp(x.prov).censo }]));
+  const censoTotal = (await env.DB.prepare("SELECT COALESCE(SUM(censo), 0) AS n FROM mesas WHERE nueva = 0").first()).n;
   await env.FOTOS.put("public/apuntados.json", JSON.stringify({ generado: ahora(), abierto: apuntarseAbierto(env), personas: pr.reduce((a, x) => a + x.personas, 0),
-    colegios: pr.reduce((a, x) => a + x.colegios, 0), mesas: pr.reduce((a, x) => a + (mesasProv[x.prov] || 0), 0), provincias }),
+    colegios: pr.reduce((a, x) => a + x.colegios, 0), mesas: pr.reduce((a, x) => a + mp(x.prov).mesas, 0),
+    censo: pr.reduce((a, x) => a + mp(x.prov).censo, 0), censo_total: censoTotal, provincias }),
     { httpMetadata: { contentType: "application/json" }, customMetadata: { v: VERSION_APUNTADOS } });
   return { provincias: cambios.length };
 }
-// Rehace public/apuntados/PP.json de una provincia y devuelve cuántas mesas suman sus colegios con alguien apuntado
+// Rehace public/apuntados/PP.json de una provincia y devuelve cuántas mesas y cuántos electores suman sus colegios con
+// alguien apuntado
 async function publicarApuntadosProvincia(env, prov) {
   const r = (await env.DB.prepare("SELECT colegio, COUNT(*) AS n FROM apuntados WHERE prov = ? AND cancelado IS NULL GROUP BY colegio").bind(prov).all()).results;
   const porColegio = await mesasPorColegio(env, prov);
   const mesas = r.reduce((a, x) => a + (porColegio[x.colegio] || 1), 0);
-  await env.FOTOS.put(`public/apuntados/${prov}.json`, JSON.stringify({ prov, generado: ahora(), mesas, colegios: Object.fromEntries(r.map(x => [x.colegio, x.n])) }), { httpMetadata: { contentType: "application/json" } });
-  return mesas;
+  const censoCol = r.length ? await censoPorColegio(env, prov) : {};
+  const censo = r.reduce((a, x) => a + (censoCol[x.colegio] || 0), 0);
+  await env.FOTOS.put(`public/apuntados/${prov}.json`, JSON.stringify({ prov, generado: ahora(), mesas, censo, colegios: Object.fromEntries(r.map(x => [x.colegio, x.n])) }), { httpMetadata: { contentType: "application/json" } });
+  return { mesas, censo };
+}
+// Electores de cada colegio de una provincia: suma del censo de sus mesas. Las mesas se agrupan igual que en la lista
+// de colegios (municipio + local + calle) y cada colegio se identifica por el código de su primera mesa.
+async function censoPorColegio(env, prov) {
+  const mesas = (await env.DB.prepare("SELECT id, muni, local, direccion, censo FROM mesas WHERE prov = ? AND nueva = 0 ORDER BY id").bind(prov).all()).results;
+  const id = new Map(), censo = {};
+  for (const m of mesas) {
+    const k = m.muni + "|" + claveColegio(m.local, m.direccion); if (!id.has(k)) id.set(k, m.id);
+    censo[id.get(k)] = (censo[id.get(k)] || 0) + (m.censo || 0);
+  }
+  return censo;
 }
 // Número de mesas de cada colegio de una provincia, sacado de la lista de colegios que ya publica la web
 // (public/data/colegios/PP.json, cuarto dato de cada colegio). Leerla no consulta la base de datos ni cuesta.

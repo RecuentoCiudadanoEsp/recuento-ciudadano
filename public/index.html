@@ -1089,8 +1089,10 @@ async function cifrasApuntados(){ try{ const r=await getJSON("/api/public/apunta
   const provs=Object.values(r.provincias||{}).filter(x=>x.personas>0).length;   // provincias con al menos una persona apuntada
   // Cifras con punto de millares también en las de 4 cifras (2.279), igual que se escriben en las redes
   const mil=v=>{ try{ return v.toLocaleString("es-ES",{useGrouping:"always"}); }catch(e){ return fmt(v); } };
+  // Parte aproximada del censo que votan en las mesas de esos colegios (con el censo de referencia de la lista de mesas)
+  const fc=r.censo&&r.censo_total?r.censo/r.censo_total:0, cen=!fc?"":fc<0.001?"menos del 0,1 %":"≈ "+pct(fc);
   // Hasta que haya al menos 5 personas no se dan cifras (un «0» o un «2» no animan a nadie)
-  $("apuntaLinea").innerHTML=n>=5?`👤 <b>${mil(n)} persona${n===1?"":"s"}</b> ya se ${n===1?"ha":"han"} apuntado en <b>${mil(r.colegios||0)} colegio${r.colegios===1?"":"s"}</b> de <b>${provs} provincia${provs===1?"":"s"}</b>${r.mesas?`, que suman <b>${mil(r.mesas)} mesa${r.mesas===1?"":"s"}</b>`:""}. <a href="#apuntarme">Mira dónde falta gente →</a>`:`<a href="#apuntarme">Sé de las primeras personas en apuntarte →</a>`; }catch(e){} }
+  $("apuntaLinea").innerHTML=n>=5?`👤 <b>${mil(n)} persona${n===1?"":"s"}</b> ya se ${n===1?"ha":"han"} apuntado en <b>${mil(r.colegios||0)} colegio${r.colegios===1?"":"s"}</b> de <b>${provs} provincia${provs===1?"":"s"}</b>${r.mesas?`, que suman <b>${mil(r.mesas)} mesa${r.mesas===1?"":"s"}</b>${cen?` (${cen} del censo)`:""}`:""}. <a href="#apuntarme">Mira dónde falta gente →</a>`:`<a href="#apuntarme">Sé de las primeras personas en apuntarte →</a>`; }catch(e){} }
 
 // ---------- resultados ----------
 async function verResultados(){
@@ -1332,7 +1334,7 @@ async function verMesa(id,refresco){
     $("mesaCuerpo").innerHTML=h;
     document.querySelectorAll("[data-denunciar]").forEach(b=>b.onclick=async()=>{ if(!confirm("¿Denunciar esta foto? Úsalo si no es un acta o tiene contenido inapropiado. Si varias personas la denuncian, se oculta hasta que la revisemos.")) return;
       b.disabled=true; b.textContent="Enviando…"; try{ const tk=await pase(); const r=await fetch("/api/denuncia",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({hash:b.dataset.denunciar,turnstile:tk})}); const d=await r.json().catch(()=>({}));
-      b.textContent=r.ok?"Denuncia enviada, gracias":d.error==="demasiadas_denuncias"?`Solo se puede denunciar una foto cada ${CFG.minutos_entre_denuncias||10} minutos. Prueba dentro de ${d.minutos||10} min`:"No se pudo enviar"; if(!r.ok&&d.error==="demasiadas_denuncias") b.disabled=false; }catch(e){ b.textContent="No se pudo enviar"; } });
+      b.textContent=r.ok?"Denuncia enviada, gracias":d.error==="demasiadas_denuncias"?`Desde esta conexión ya se han denunciado varias fotos en poco tiempo. Prueba dentro de ${d.minutos||10} min`:"No se pudo enviar"; if(!r.ok&&d.error==="demasiadas_denuncias") b.disabled=false; }catch(e){ b.textContent="No se pudo enviar"; } });
     $("mesaCuerpo").querySelectorAll("[data-ampliar]").forEach(a=>a.onclick=e=>{ e.preventDefault(); verFoto(a.dataset.ampliar); });
     $("btnShareM").onclick=()=>compartir(`Acta de la mesa ${pt[4]} de ${muni} (sección ${seccTxt(pt[3])}), con sus fotos:`,`${location.origin}/#mesa=${id}`);
   }catch(e){ if(!refresco) $("mesaCuerpo").innerHTML='<div class="meta">No se ha podido cargar la mesa.</div>'; }
