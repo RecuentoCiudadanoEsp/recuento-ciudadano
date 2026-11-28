@@ -113,6 +113,8 @@ if __name__ == "__main__":
     s, r = get("/admin/api/estadisticas"); check("panel sin contraseña rechazado", s == 401)
     s, q = get("/admin/api/cola?estado=conflicto,revision", admin=True); check("cola del panel con la mesa en conflicto", s == 200 and any(x["mesa_id"] == "12-002-01-001-U" for x in q["mesas"]))
     alterada = next(e for m_ in q["mesas"] for e in m_["envios"] if e["cifras"]["cand"][cands["PP"]] == 29)
+    s, r = get("/admin/api/decision", admin=True, method="POST", body={"hash": alterada["hash"], "decision": "invalida"})
+    check("retirar una foto sin motivo se rechaza", s == 400 and r.get("error") == "falta_motivo", r)
     s, r = get("/admin/api/decision", admin=True, method="POST", body={"hash": alterada["hash"], "decision": "invalida", "motivo": "Cifras mal copiadas respecto a la foto"})
     check("invalidar la versión alterada", s == 200)
     cron(); s, p = get("/api/public/prov/12.json"); m = next(x for x in p["mesas"] if x["id"] == "12-002-01-001-U")
