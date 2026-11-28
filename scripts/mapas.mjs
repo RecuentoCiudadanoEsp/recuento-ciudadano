@@ -21,8 +21,28 @@ const redondear = (d) => d ? d.replace(/-?\d+\.\d+/g, (n) => (Math.round(Number(
 const W = 800, H = 640;
 const proyEsp = geoConicConformalSpain().fitSize([W, H], { type: "FeatureCollection", features: provs });
 const camEsp = geoPath(proyEsp);
-const espana = { ancho: W, alto: H, provincias: provs.map(f => ({ prov: f.id, nombre: f.properties.name, d: redondear(camEsp(f)) })),
-  marcoCanarias: redondear(proyEsp.getCompositionBorders ? proyEsp.getCompositionBorders() : "") };
+
+// Ceuta y Melilla: a esta escala medirían unos pocos píxeles y no se podrían ver ni tocar. Como con Canarias, se sacan a
+// recuadros propios (debajo de Andalucía, cerca de su posición real), ampliadas las dos con la misma escala.
+const RECUADROS = { "51": { x: 335, y: 500 }, "52": { x: 455, y: 500 } };  // esquina superior izquierda de cada recuadro
+const RW = 110, RH = 80;                                                   // tamaño de los recuadros
+const cajas = Object.fromEntries(Object.keys(RECUADROS).map(id => [id, camEsp.bounds(provs.find(f => f.id === id))]));
+const ESCALA = Math.min(...Object.values(cajas).map(([[x0, y0], [x1, y1]]) => Math.min((RW - 24) / (x1 - x0), (RH - 24) / (y1 - y0))));
+function ampliar(id, d) {
+  const [[x0, y0], [x1, y1]] = cajas[id], r = RECUADROS[id];
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  // cada pareja «x,y» del trazado se escala desde el centro de la ciudad y se lleva al centro de su recuadro
+  return d.replace(/(-?\d+\.?\d*),(-?\d+\.?\d*)/g, (_, x, y) =>
+    `${r.x + RW / 2 + (x - cx) * ESCALA},${r.y + RH / 2 + (y - cy) * ESCALA}`);
+}
+const marcosCiudades = Object.values(RECUADROS).map(r => `M${r.x},${r.y}h${RW}v${RH}h${-RW}Z`).join("");
+
+const espana = { ancho: W, alto: H,
+  provincias: provs.map(f => ({ prov: f.id, nombre: f.properties.name, d: redondear(RECUADROS[f.id] ? ampliar(f.id, camEsp(f)) : camEsp(f)) })),
+  // líneas de los recuadros (Canarias, Ceuta y Melilla) y nombres de las dos ciudades, que si no no se reconocerían
+  marco: redondear(proyEsp.getCompositionBorders ? proyEsp.getCompositionBorders() : "") + marcosCiudades,
+  rotulos: Object.entries(RECUADROS).map(([id, r]) => ({ prov: id, x: r.x + RW / 2, y: r.y + RH + 20,
+    texto: provs.find(f => f.id === id).properties.name })) };
 fs.writeFileSync(new URL("espana.json", salida), JSON.stringify(espana));
 
 // ---- municipios de cada provincia
