@@ -628,6 +628,15 @@ async function admin(req, env, url) {
       .bind(...CUARENTENA.map(f => `%"${f}"%`), Number(env.DENUNCIAS_OCULTAR || 2)).all();
     return json({ mesas: await conEnvios(env, r.results) });
   }
+  if (p === "cola" && req.method === "GET" && url.searchParams.get("estado") === "una_denuncia") {
+    // Fotos que alguien ha denunciado pero que aún no llegan al número de denuncias para ocultarse solas: siguen a la
+    // vista, y aquí se pueden revisar antes de que nadie más las denuncie. Las denuncias más recientes primero.
+    const r = await env.DB.prepare(`SELECT m.id AS mesa_id, m.prov, m.muni, m.municipio, m.censo, m.local, m.nueva, c.estado, c.cifras, c.n_envios, c.n_indep, MAX(d.ts) AS t
+      FROM envios e JOIN denuncias d ON d.hash = e.hash JOIN mesas m ON m.id = e.mesa_id LEFT JOIN consenso c ON c.mesa_id = m.id
+      WHERE e.denuncias >= 1 AND e.denuncias < ? AND e.estado != 'invalida' AND e.flags NOT LIKE '%foto_aprobada%'
+      GROUP BY m.id ORDER BY t DESC LIMIT 40`).bind(Number(env.DENUNCIAS_OCULTAR || 2)).all();
+    return json({ mesas: await conEnvios(env, r.results) });
+  }
   if (p === "cola" && req.method === "GET" && url.searchParams.get("estado") === "espera") {
     // Fotos de mesas ya verificadas que no se han leído: sin prioridad, para cuando tengas tiempo (las más antiguas primero)
     const prov = url.searchParams.get("prov"); const args = [];
