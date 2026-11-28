@@ -73,7 +73,9 @@ td.ia{color:var(--muted)} td.iadif{background:var(--bad-soft); color:var(--bad);
 <script>
 "use strict";
 const $=id=>document.getElementById(id); let TOK=sessionStorage.getItem("rc-admin")||"";
-const MOTIVOS=["No corresponde a esa mesa","Ilegible","Posible manipulación","Duplicada","Cifras mal copiadas respecto a la foto","Otro"];
+// Motivos para retirar una foto. El elegido se publica en el registro de decisiones, así que es obligatorio elegir uno.
+const MOTIVOS=["No es un acta","No corresponde a esa mesa","Ilegible","Cifras mal copiadas respecto a la foto","Duplicada","Posible manipulación","Contenido inapropiado","Muestra datos personales","Otro"];
+const selMotivo=h=>`<select data-m="${h}"><option value="">Motivo para retirar…</option>${MOTIVOS.map(x=>`<option>${x}</option>`).join("")}</select>`;
 const FLAGS={nombres_sin_tapar:"La zona de nombres no está tapada",no_parece_acta:"No parece un acta (colores, piel o mucho fondo)",ia_no_acta:"La lectura automática dice que no es un acta",ia_inapropiada:"La lectura automática la marca como inapropiada",foto_aprobada:"Foto revisada y aprobada",red_muchas_mesas:"Red (IP) que ha enviado muchas mesas en una hora",mesa_nueva:"Mesa no incluida en la lista: confirmar o reasignar",foto_reutilizada:"Foto repetida en otra mesa",foto_antes_apertura:"Foto anterior al cierre",muchas_mesas:"Muchas mesas desde el mismo dispositivo",lejos:"Lejos del colegio",censo_distinto:"Electores distintos al censo"};
 async function api(path,opts={}){ const r=await fetch("/admin/api/"+path,{...opts,headers:{...(opts.headers||{}),authorization:"Bearer "+TOK,"content-type":"application/json"}});
   if(r.status===403){ $("app").style.display="none"; $("login").style.display="flex"; $("loginInfo").textContent="Acceso bloqueado: falta configurar Cloudflare Access o no has entrado con tu correo."; throw new Error("403"); }
@@ -149,7 +151,7 @@ function pintarMesa(m){
     <datalist id="dl-${m.mesa_id}" data-prov="${m.prov}" data-muni="${m.muni||m.mesa_id.split("-")[1]}"></datalist></div>`;
 }
 function porFoto(e,m){ return `<div class="env ${e.estado}" style="margin-top:8px"><div class="row" style="justify-content:space-between"><span class="pill p-${e.estado}">${e.estado}${e.motivo?": "+e.motivo:""}</span><span class="meta">${new Date(e.ts).toLocaleString("es-ES")} · disp. ${e.disp} · red ${e.red} · ${e.publica?"pública":"no pública"}${e.denuncias?` · ${e.denuncias} denuncia(s)`:""}</span></div>
-  <div class="row" style="margin-top:6px">${e.estado!=="invalida"?`<button data-tapar="${e.hash}">Tapar nombres</button>`:""}<button class="ok" data-h="${e.hash}" data-d="valida">Validar cifras</button><select data-m="${e.hash}">${MOTIVOS.map(x=>`<option>${x}</option>`).join("")}</select><button class="bad" data-h="${e.hash}" data-d="invalida">Invalidar</button>
+  <div class="row" style="margin-top:6px">${e.estado!=="invalida"?`<button data-tapar="${e.hash}">Tapar nombres</button>`:""}<button class="ok" data-h="${e.hash}" data-d="valida">Validar cifras</button>${selMotivo(e.hash)}<button class="bad" data-h="${e.hash}" data-d="invalida">Invalidar</button>
   ${e.estado!=="pendiente"?`<button data-h="${e.hash}" data-d="pendiente">Deshacer</button>`:""}<input list="dl-${m.mesa_id}" data-r="${e.hash}" placeholder="Reasignar a mesa…" size="18" class="mono"><button data-reasignar="${e.hash}">Reasignar</button></div>
   <div class="mono meta" style="margin-top:4px">${e.hash}</div></div>`; }
 
@@ -162,7 +164,7 @@ function pintarFotos(m){ const campos=CAMPOS(m);
     <div class="flag" style="margin-top:8px; font-size:14px">${avisosEnvio(e).join("<br>")}${e.denuncias?`<br>${e.denuncias} denuncia(s)`:""}</div>
     ${c&&c.dif.length?`<div class="aviso">La lectura automática ve otras cifras en ${c.dif.length} campo(s).</div>`:""}
     <p class="meta">¿Es un acta y no se ven nombres ni firmas? <b>Aprobar</b> la publica (sus cifras siguen su curso normal). Si no, <b>Retirar</b> la quita de la web y de las cuentas.</p>
-    <div class="row">${e.flags.includes("nombres_sin_tapar")?`<button class="ok" data-tapar="${e.hash}">Tapar nombres y aprobar</button>`:""}<button class="ok" data-aprobar="${e.hash}">Aprobar foto</button><button class="bad" data-h="${e.hash}" data-d="invalida" data-motivo="Foto retirada: no es un acta o muestra datos personales">Retirar</button></div></div></div></div>`; }).join("");
+    <div class="row">${e.flags.includes("nombres_sin_tapar")?`<button class="ok" data-tapar="${e.hash}">Tapar nombres y aprobar</button>`:""}<button class="ok" data-aprobar="${e.hash}">Aprobar foto</button>${selMotivo(e.hash)}<button class="bad" data-h="${e.hash}" data-d="invalida">Retirar</button></div></div></div></div>`; }).join("");
 }
 
 // ---------- fotos aún sin leer: mesas verificadas cuya foto espera a la lectura automática ----------
@@ -175,7 +177,7 @@ function pintarSinLeer(m){ const campos=CAMPOS(m);
     <div style="flex:1; min-width:260px"><h2 class="mono">${m.mesa_id}</h2><div class="meta">${m.municipio||""} · mesa ${m.estado||""} · ${new Date(e.ts).toLocaleString("es-ES")} · IA: ${ESTADO_IA[e.ia_estado]||e.ia_estado}</div>
     <p>${igual?"Sus cifras coinciden con las de la mesa.":"<b>Sus cifras no coinciden con las de la mesa.</b>"}</p>${avisosEnvio(e).length?`<div class="flag">${avisosEnvio(e).join(" · ")}</div>`:""}
     <p class="meta">La lectura automática aún no ha revisado esta foto. Si es el acta de esta mesa, no se ven nombres y no hay nada inapropiado, <b>Aprobar</b> la publica. <b>Retirar</b> la quita. Si no haces nada, se publicará sola cuando la IA la lea y la dé por buena.</p>
-    <div class="row"><button data-tapar="${e.hash}">Tapar nombres y aprobar</button><button class="ok" data-aprobar="${e.hash}">Aprobar foto</button><button class="bad" data-h="${e.hash}" data-d="invalida" data-motivo="Foto retirada en la revisión manual">Retirar</button></div></div></div></div>`; }).join(""); }
+    <div class="row"><button data-tapar="${e.hash}">Tapar nombres y aprobar</button><button class="ok" data-aprobar="${e.hash}">Aprobar foto</button>${selMotivo(e.hash)}<button class="bad" data-h="${e.hash}" data-d="invalida">Retirar</button></div></div></div></div>`; }).join(""); }
 // La cola «Fotos aún sin leer» se actualiza sola cada 30 segundos (sin moverte si estás tapando una foto)
 setInterval(()=>{ if(VISTA.modo==="cola"&&$("fEstado").value==="sin_leer"&&$("app").style.display!=="none"&&document.visibilityState==="visible"&&!document.getElementById("cvTapar")) cargar(); },30000);
 
@@ -186,7 +188,7 @@ function pintarUnaDenuncia(m){
     <div style="flex:1; min-width:260px"><h2 class="mono">${m.mesa_id}</h2><div class="meta">${m.municipio||""} · mesa ${m.estado||""} · ${e.denuncias} denuncia(s)${e.publica?" · se ve en la web":""}</div>
     ${avisosEnvio(e).length?`<div class="flag">${avisosEnvio(e).join(" · ")}</div>`:""}
     <p class="meta">Alguien ha denunciado esta foto. Si es el acta de esta mesa y no se ven nombres, <b>Aprobar</b> la deja publicada y ya no se ocultará por denuncias. <b>Retirar</b> la quita de la web y de las cuentas.</p>
-    <div class="row"><button data-tapar="${e.hash}">Tapar nombres y aprobar</button><button class="ok" data-aprobar="${e.hash}">Aprobar foto</button><button class="bad" data-h="${e.hash}" data-d="invalida" data-motivo="Foto retirada tras una denuncia">Retirar</button></div></div></div></div>`).join(""); }
+    <div class="row"><button data-tapar="${e.hash}">Tapar nombres y aprobar</button><button class="ok" data-aprobar="${e.hash}">Aprobar foto</button>${selMotivo(e.hash)}<button class="bad" data-h="${e.hash}" data-d="invalida">Retirar</button></div></div></div></div>`).join(""); }
 setInterval(()=>{ if(VISTA.modo==="cola"&&$("fEstado").value==="una_denuncia"&&$("app").style.display!=="none"&&document.visibilityState==="visible"&&!document.getElementById("cvTapar")) cargar(); },30000);
 
 // ---------- fotos en espera: mesas ya verificadas, revisión manual sin prisa ----------
@@ -197,7 +199,7 @@ function pintarEspera(m){ const campos=CAMPOS(m);
     <div style="flex:1; min-width:260px"><h2 class="mono">${m.mesa_id}</h2><div class="meta">${m.municipio||""} · mesa ${m.estado||""} · ${new Date(e.ts).toLocaleString("es-ES")}</div>
     <p>${igual?"Sus cifras coinciden con las de la mesa.":"<b>Sus cifras no coinciden con las de la mesa.</b>"}</p>${avisosEnvio(e).length?`<div class="flag">${avisosEnvio(e).join(" · ")}</div>`:""}
     <p class="meta">Mira la foto: si es el acta de esta mesa y no se ven nombres, <b>Aprobar</b> la publica (si se ve alguno, <b>Tapar nombres y aprobar</b>). <b>Retirar</b> la quita. <b>Leer con IA</b> gasta una lectura.</p>
-    <div class="row"><button data-tapar="${e.hash}">Tapar nombres y aprobar</button><button class="ok" data-aprobar="${e.hash}">Aprobar foto</button><button class="bad" data-h="${e.hash}" data-d="invalida" data-motivo="Foto retirada en la revisión manual">Retirar</button><button data-leerfoto="${e.hash}">Leer con IA</button></div></div></div></div>`; }).join(""); }
+    <div class="row"><button data-tapar="${e.hash}">Tapar nombres y aprobar</button><button class="ok" data-aprobar="${e.hash}">Aprobar foto</button>${selMotivo(e.hash)}<button class="bad" data-h="${e.hash}" data-d="invalida">Retirar</button><button data-leerfoto="${e.hash}">Leer con IA</button></div></div></div></div>`; }).join(""); }
 
 function pintar(mesas, modo){
   if(!mesas.length){ $("cola").innerHTML='<div class="card meta">No hay nada en esta cola.</div>'; return; }
@@ -216,7 +218,10 @@ function pintar(mesas, modo){
   document.querySelectorAll("button[data-reasignar]").forEach(b=>b.onclick=async()=>{ const h=b.dataset.reasignar; const dest=document.querySelector(`input[data-r="${h}"]`).value.trim().toUpperCase(); if(!dest) return;
     b.disabled=true; const r=await api("reasignar",{method:"POST",body:JSON.stringify({hash:h,mesa_destino:dest})}); if(r.error){ alertar(r.mensaje||r.error); b.disabled=false; return; } tras(); });
   document.querySelectorAll("button[data-h]").forEach(b=>b.onclick=async()=>{ const h=b.dataset.h, d=b.dataset.d; const sel=document.querySelector(`select[data-m="${h}"]`);
-    const motivo=b.dataset.motivo||(d==="invalida"?(sel?sel.value:"Otro"):(d==="valida"?"Revisada a mano":""));
+    let motivo=b.dataset.motivo||(d==="invalida"?(sel?sel.value:""):(d==="valida"?"Revisada a mano":""));
+    if(d==="invalida"&&!motivo){ alert("Elige primero el motivo en el desplegable de al lado. Se publica en el registro de decisiones."); if(sel) sel.focus(); return; }
+    if(d==="invalida"&&motivo==="Otro"){ const txt=(prompt("Describe el motivo en pocas palabras. Se publica en el registro de decisiones: no escribas nombres ni datos personales.")||"").trim();
+      if(!txt) return; motivo="Otro: "+txt.slice(0,150); }
     b.disabled=true; await api("decision",{method:"POST",body:JSON.stringify({hash:h,decision:d,motivo})}); tras(); });
 }
 // ---------- tapar nombres a mano en una foto y aprobarla ----------

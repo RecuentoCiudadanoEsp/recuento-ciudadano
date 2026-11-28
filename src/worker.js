@@ -768,7 +768,9 @@ async function admin(req, env, url) {
     const b = await req.json().catch(() => ({}));
     if (!/^[a-f0-9]{64}$/.test(b.hash || "") || !["valida", "invalida", "pendiente"].includes(b.decision)) return json({ error: "parametros" }, 400);
     const e = await env.DB.prepare("SELECT mesa_id, prov FROM envios WHERE hash = ?").bind(b.hash).first(); if (!e) return json({ error: "no_encontrado" }, 404);
-    const motivo = String(b.motivo || "").slice(0, 200) || null; const t = ahora();
+    const motivo = String(b.motivo || "").trim().slice(0, 200) || null; const t = ahora();
+    // Retirar una foto exige un motivo: es lo que se publica en el registro de decisiones para explicar por qué.
+    if (b.decision === "invalida" && !motivo) return json({ error: "falta_motivo" }, 400);
     await env.DB.batch([
       env.DB.prepare("UPDATE envios SET estado = ?, motivo = ? WHERE hash = ?").bind(b.decision, motivo, b.hash),
       env.DB.prepare("INSERT INTO decisiones (ts, hash, mesa_id, decision, motivo) VALUES (?,?,?,?,?)").bind(t, b.hash, e.mesa_id, b.decision, motivo),
