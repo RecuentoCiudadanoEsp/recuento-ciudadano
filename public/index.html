@@ -110,7 +110,7 @@ button.small,.btn.small{padding:7px 11px; font-size:14px}
 input.dudoso{background:var(--warn-soft); border-color:var(--warn)} .ayuda{display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; min-height:0; padding:0; margin:0 0 0 6px; border-radius:50%; font-size:12px; font-weight:700; line-height:1; vertical-align:middle; background:var(--accent-soft); color:var(--accent); border:1px solid currentColor; cursor:pointer}
 #fBasicos{align-items:end} #fBasicos label{line-height:1.3} .ayudaTxt{grid-column:1/-1; font-size:13px; background:var(--accent-soft); color:var(--ink); border-radius:8px; padding:8px 10px; margin:6px 0} .pista{font-size:12px; color:var(--muted); min-height:0; margin-top:2px} .pista.f-alta{color:var(--ok)} .pista.f-baja{color:var(--muted)} input.dudoso+.pista{color:var(--warn); font-weight:600}
 .mapa{width:100%; height:auto; max-height:62vh; display:block; margin:0 auto; touch-action:manipulation} .mapa path{stroke:var(--card); stroke-width:.7; cursor:pointer; transition:opacity .15s} .mapa path:hover{opacity:.75; stroke:var(--ink); stroke-width:1.2}
-.mapa .marco{fill:none; stroke:var(--line); stroke-width:1; pointer-events:none}
+.mapa .marco{fill:none; stroke:var(--line); stroke-width:1; pointer-events:none} .mapa .rotulo{fill:var(--muted); font-size:19px; cursor:pointer}
 .leyenda{display:flex; flex-wrap:wrap; gap:10px; font-size:12.5px; color:var(--muted); margin-top:8px} .leyenda i{display:inline-block; width:14px; height:14px; border-radius:3px; vertical-align:-3px; margin-right:4px}
 .seg{display:inline-flex; border:1px solid var(--line); border-radius:9px; overflow:hidden} .seg button{border:0; border-radius:0; padding:7px 12px; font-size:14px} .seg button.on{background:var(--accent); color:#fff}
 .mapaInfo{min-height:22px; font-size:14px; margin-top:6px}
@@ -1070,7 +1070,7 @@ async function mapaApuntados(){ const p=$("sAProv").value, cont=$("apMapa");
       const A=id=>{ const s={...((ap.provincias||{})[id]||{personas:0,colegios:0})}; if(id===AP.prov){ s.personas=Math.max(s.personas,loc.personas); s.colegios=Math.max(s.colegios,loc.colegios); } return {...s,total:tot[id]||0}; };
       const info=id=>{ const a=A(id); return `${natural(nombreProv(id))}: ${personas(a.personas)} en ${fmt(a.colegios)} de ${fmt(a.total)} colegios (${pct(a.total?a.colegios/a.total:0)})`; };
       $("apMapaTit").textContent="¿Dónde falta gente?"; $("apMapaVolver").classList.add("hide"); $("apMapaInfo").textContent="Toca una provincia para ver sus municipios y colegios.";
-      svgMapa(cont,m,m.provincias.map(x=>({id:x.prov,d:x.d})),{color:id=>{ const a=A(id); return colorCob(a.colegios,0,a.total); },info,marco:m.marcoCanarias,
+      svgMapa(cont,m,m.provincias.map(x=>({id:x.prov,d:x.d})),{color:id=>{ const a=A(id); return colorCob(a.colegios,0,a.total); },info,marco:m.marco, rotulos:m.rotulos,
         click:async id=>{ AP_MAPA_ESP=false; $("sAProv").value=id; BUSC.sAProv.sync(); await apElegirProvincia(id); }}); }
     else { const m=await getJSON(`/data/mapa/municipios/${p}.json`); const cols=(AP.col||{}).municipios||{};
       const X=k=>{ const l=cols[k]||[]; let con=0, n=0; for(const c of l){ const v=AP.cuentas[c[0]]||0; if(v){ con++; n+=v; } } return {total:l.length,con,n}; };
@@ -1128,8 +1128,11 @@ const colorCob=(ver,con,total)=>{ if(!ver) return con?"var(--foto)":"var(--sin)"
 const leyAp=()=>`<span><i style="background:var(--sin)"></i>Nadie apuntado aún</span>`+[["Algún colegio con gente",0],["la mitad o más",3]].map(([t,i])=>`<span><i style="background:${ESCALA[i][1]}"></i>${t}</span>`).join("")+`<span>(más oscuro = más colegios con alguien apuntado)</span>`;
 const leyCob=()=>`<span><i style="background:var(--sin)"></i>Sin fotos</span><span><i style="background:var(--foto)"></i>Con fotos, aún sin verificar</span>`+[["Alguna mesa verificada",0],["la mitad o más",3]].map(([t,i])=>`<span><i style="background:${ESCALA[i][1]}"></i>${t}</span>`).join("")+`<span>(más oscuro = más mesas verificadas)</span>`;
 const pct=f=>f>0&&f<0.001?"menos del 0,1 %":(f*100).toLocaleString("es-ES",{maximumFractionDigits:1})+" %";
-function svgMapa(cont, datos, items, {color, info, click, marco}){
-  cont.innerHTML=`<svg class="mapa" viewBox="0 0 ${datos.ancho} ${datos.alto}" role="img">${items.map(x=>`<path d="${x.d}" data-id="${x.id}" fill="${color(x.id)}"><title>${info(x.id)}</title></path>`).join("")}${marco?`<path class="marco" d="${marco}"/>`:""}</svg>`;
+// Pinta un mapa SVG. En el de España, «marco» son las líneas de los recuadros (Canarias, Ceuta y Melilla) y «rotulos» los
+// nombres bajo los recuadros de Ceuta y Melilla; tocar el nombre equivale a tocar la ciudad.
+function svgMapa(cont, datos, items, {color, info, click, marco, rotulos}){
+  cont.innerHTML=`<svg class="mapa" viewBox="0 0 ${datos.ancho} ${datos.alto}" role="img">${items.map(x=>`<path d="${x.d}" data-id="${x.id}" fill="${color(x.id)}"><title>${info(x.id)}</title></path>`).join("")}${marco?`<path class="marco" d="${marco}"/>`:""}${(rotulos||[]).map(r=>`<text class="rotulo" x="${r.x}" y="${r.y}" text-anchor="middle" data-id="${r.prov}">${r.texto}</text>`).join("")}</svg>`;
+  cont.querySelectorAll("text[data-id]").forEach(el=>{ el.onclick=()=>click(el.dataset.id); });
   cont.querySelectorAll("path[data-id]").forEach(el=>{ el.onclick=()=>click(el.dataset.id); el.onmouseenter=()=>{ cont.dataset.info=info(el.dataset.id); cont.dispatchEvent(new Event("info")); }; });
 }
 function ganador(votos){ const e=Object.entries(votos||{}).filter(([k])=>!k.startsWith("_")).sort((a,b)=>b[1]-a[1]); if(!e.length||!e[0][1]) return null;
@@ -1143,7 +1146,7 @@ async function mapaEspana(r){ RESUMEN=r; const m=await getJSON("/data/mapa/espan
   const color=id=>{ if(MODO_ESP==="votos"){ const g=ganador((P.get(id)||{}).votos); return g?colorPartido(g.siglas):"var(--sin)"; } const p=P.get(id)||{}; return colorCob((p.verificada||0)+(p.validada||0),p.con_envio||0,p.mesas||0); };
   const info=id=>{ const p=P.get(id)||{}; const v=(p.verificada||0)+(p.validada||0); const g=votosOk?ganador(p.votos):null;
     return `${natural(nombreProv(id))}: ${fmt(v)} de ${fmt(p.mesas||0)} mesas verificadas (${pct(cob(id))})${(p.con_envio||0)>v?`, ${fmt((p.con_envio||0)-v)} más con foto`:""}${g?` · más votado en ellas: ${g.siglas}`:""}`; };
-  svgMapa($("mapaEsp"), m, m.provincias.map(x=>({id:x.prov,d:x.d})), {color, info, click:id=>location.hash="prov="+id, marco:m.marcoCanarias});
+  svgMapa($("mapaEsp"), m, m.provincias.map(x=>({id:x.prov,d:x.d})), {color, info, click:id=>location.hash="prov="+id, marco:m.marco, rotulos:m.rotulos});
   $("mapaEsp").addEventListener("info",()=>$("infoEsp").textContent=$("mapaEsp").dataset.info);
   if(MODO_ESP==="votos"){ const vistos=new Map(); for(const p of P.values()){ const g=ganador(p.votos); if(g) vistos.set(colorPartido(g.siglas), g.siglas); }
     $("leyEsp").innerHTML=[...vistos].map(([c,s])=>`<span><i style="background:${c}"></i>${s}</span>`).join("")+`<span>Partido más votado en las mesas verificadas de cada provincia (no es el resultado de la provincia)</span>`; }
