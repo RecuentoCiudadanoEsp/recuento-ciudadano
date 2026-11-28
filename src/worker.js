@@ -197,7 +197,7 @@ async function recibirEnvio(req, env) {
   let ia = null, iaEstado = null;
   if (iaActiva(env)) {
     const l = await env.DB.prepare("SELECT lectura FROM lecturas WHERE hash = ?").bind(hash).first();
-    if (l) { ia = l.lectura; iaEstado = "hecha"; flags.push(...flagsLectura(JSON.parse(l.lectura))); } else iaEstado = "pendiente";
+    if (l) { ia = l.lectura; iaEstado = "hecha"; flags.push(...flagsLectura(JSON.parse(l.lectura), d.cifras)); } else iaEstado = "pendiente";
   }
   await env.FOTOS.put(`foto/${hash}.jpg`, fotoBuf, { httpMetadata: { contentType: "image/jpeg" } });
   await env.FOTOS.put(`mini/${hash}.jpg`, miniBuf, { httpMetadata: { contentType: "image/jpeg" } });
@@ -547,7 +547,7 @@ async function publicarProvincia(env, prov) {
   ]);
   const porMesa = new Map(); for (const e of envs.results) { if (!porMesa.has(e.mesa_id)) porMesa.set(e.mesa_id, []);
     // Antes de la hora de publicar: ni cifras ni foto de cada envío (solo su estado y la hora).
-    porMesa.get(e.mesa_id).push({ h: e.hash, c: visible ? JSON.parse(e.cifras) : null, ok: e.cuadra, geo: e.geo_ok, ts: e.ts, est: e.estado, mot: e.motivo, f: JSON.parse(e.flags || "[]"), pub: visible ? e.publica : 0, den: e.denuncias >= Number(env.DENUNCIAS_OCULTAR || 2) && !String(e.flags).includes("foto_aprobada") ? 1 : 0 }); }
+    porMesa.get(e.mesa_id).push({ h: e.hash, c: visible ? JSON.parse(e.cifras) : null, ok: e.cuadra, geo: e.geo_ok, ts: e.ts, est: e.estado, mot: e.motivo, f: JSON.parse(e.flags || "[]").filter(x => x !== AVISO_CIFRAS_IA), pub: visible ? e.publica : 0, den: e.denuncias >= Number(env.DENUNCIAS_OCULTAR || 2) && !String(e.flags).includes("foto_aprobada") ? 1 : 0 }); }
   const mesas = cons.results.map(c => ({ id: c.mesa_id, municipio: c.municipio, local: c.local, censo: c.censo, estado: c.estado, nueva: c.nueva ? 1 : 0, cifras: visible && c.cifras ? JSON.parse(c.cifras) : null,
     n: c.n_envios, indep: c.n_indep, fotos: porMesa.get(c.mesa_id) || [] }));
   await env.FOTOS.put(`public/prov/${prov}.json`, JSON.stringify({ prov, generado: ahora(), totales_visibles: visible, candidaturas: cands.results, mesas }), { httpMetadata: { contentType: "application/json" } });
@@ -643,6 +643,17 @@ async function admin(req, env, url) {
     args.push(...SIN_LEER, ...CUARENTENA.map(f => `%"${f}"%`));
     if (prov) { sql += " AND e.prov = ?"; args.push(prov); }
     sql += " GROUP BY m.id ORDER BY t LIMIT 30";
+    return json({ mesas: await conEnvios(env, (await env.DB.prepare(sql).bind(...args).all()).results) });
+  }
+  if (p === "cola" && req.method === "GET" && url.searchParams.get("estado") === "cifras_ia") {
+    // Mesas verificadas o validadas con algún envío cuyas cifras no coinciden con lo que la lectura automática ve con
+    // seguridad en su foto. Sin prioridad: para repasarlas cuando haya tiempo (las más recientes primero).
+    const prov = url.searchParams.get("prov"); const args = [`%"${AVISO_CIFRAS_IA}"%`];
+    let sql = `SELECT m.id AS mesa_id, m.prov, m.muni, m.municipio, m.censo, m.local, m.nueva, c.estado, c.cifras, c.n_envios, c.n_indep, MAX(e.ts) AS t
+      FROM envios e JOIN consenso c ON c.mesa_id = e.mesa_id JOIN mesas m ON m.id = e.mesa_id
+      WHERE c.estado IN ('verificada','validada') AND e.estado != 'invalida' AND e.flags LIKE ?`;
+    if (prov) { sql += " AND e.prov = ?"; args.push(prov); }
+    sql += " GROUP BY m.id ORDER BY t DESC LIMIT 30";
     return json({ mesas: await conEnvios(env, (await env.DB.prepare(sql).bind(...args).all()).results) });
   }
   if (p === "leer_en_espera" && req.method === "POST") {
@@ -951,11 +962,26 @@ async function accesoValido(req, env) {
 // Lee la foto con un modelo de visión y devuelve las cifras en los mismos campos que el formulario.
 // Se usa para dos cosas: marcar en amarillo lo que la persona ha escrito distinto de lo que se ve en la foto,
 // y avisarte en el panel cuando unas cifras no parecen coincidir con su foto. También detecta lo que no es un acta.
-export function flagsLectura(l) {
+export function flagsLectura(l, cifras) {
   const f = [];
   if (l && l.es_acta === false) f.push("ia_no_acta");
   if (l && l.inapropiada === true) f.push("ia_inapropiada");
+  if (l && l.es_acta !== false && cifrasDistintasIA(l, cifras) >= 2) f.push(AVISO_CIFRAS_IA);
   return f;
+}
+// Aviso solo para el panel (no frena la verificación ni se publica): la lectura automática ve en la foto, con fiabilidad
+// alta (la cifra en número coincide con la escrita en letra), al menos dos cifras distintas de las que se han enviado.
+// Sirve para encontrar, después, mesas verificadas cuyas cifras escritas no parecen las de su foto.
+const AVISO_CIFRAS_IA = "ia_cifras_distintas";
+export function cifrasDistintasIA(l, cifras) {
+  if (!l || !l.fiab || !cifras) return 0;
+  let n = 0;
+  for (const [k, f] of Object.entries(l.fiab)) {
+    if (f !== "alta") continue;
+    const leido = k in (l.cand || {}) ? l.cand[k] : l[k], enviado = k in (cifras.cand || {}) ? cifras.cand[k] : cifras[k];
+    if (Number.isInteger(leido) && Number.isInteger(enviado) && leido !== enviado) n++;
+  }
+  return n;
 }
 // Fiabilidad de cada cifra: el acta trae cada número dos veces, «en letra» y «en número». Si las dos lecturas
 // coinciden, la cifra es fiable (alta); si solo se lee una, media; si no coinciden, baja.
@@ -1153,7 +1179,7 @@ async function leerUnaFoto(env, e) {
     const o = await env.FOTOS.get(`foto/${e.hash}.jpg`);
     if (!o) { await env.DB.prepare("UPDATE envios SET ia_estado = 'error' WHERE hash = ?").bind(e.hash).run(); return "fallo"; }
     const l = await leerConIA(env, await o.arrayBuffer(), e.prov);
-    const flags = [...new Set([...JSON.parse(e.flags || "[]"), ...flagsLectura(l)])];
+    const flags = [...new Set([...JSON.parse(e.flags || "[]"), ...flagsLectura(l, e.cifras ? JSON.parse(e.cifras) : null)])];
     await env.DB.batch([env.DB.prepare("UPDATE envios SET ia = ?, ia_estado = 'hecha', flags = ? WHERE hash = ?").bind(JSON.stringify(l), JSON.stringify(flags), e.hash), recalcular, sumarLectura(env)]);
     return "hecha";
   } catch (err) {
@@ -1188,7 +1214,7 @@ async function leerPendientesIA(env) {
   const porMinuto = Math.max(1, Number(env.IA_POR_MINUTO || 300)), paralelo = Math.max(1, Number(env.IA_PARALELO || 30));
   // Fotos que se quedaron a medio leer (la tarea se cortó): vuelven a la lista
   await env.DB.prepare("UPDATE envios SET ia_estado = 'pendiente' WHERE ia_estado = 'leyendo' AND ia_ts < ?").bind(t0 - 5 * 60 * 1000).run();
-  const cand = (await env.DB.prepare(`SELECT e.hash, e.mesa_id, e.prov, e.flags, e.firma, e.ia_estado, c.estado AS mesa_estado FROM envios e LEFT JOIN consenso c ON c.mesa_id = e.mesa_id
+  const cand = (await env.DB.prepare(`SELECT e.hash, e.mesa_id, e.prov, e.flags, e.firma, e.cifras, e.ia_estado, c.estado AS mesa_estado FROM envios e LEFT JOIN consenso c ON c.mesa_id = e.mesa_id
     WHERE e.ia_estado IN ('pendiente','forzada') OR (e.ia_estado = 'en_espera' AND c.estado IN ('conflicto','revision'))
     ORDER BY (e.ia_estado = 'forzada') DESC, (c.estado IN ('verificada','validada')) DESC, (e.ia_estado = 'en_espera') DESC, e.ts LIMIT ?`).bind(porMinuto).all()).results;
   const mesas = [...new Set(cand.map(e => e.mesa_id))]; const leidas = new Map();

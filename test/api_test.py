@@ -368,6 +368,18 @@ if __name__ == "__main__":
     s, st2 = get("/admin/api/estadisticas", admin=True)
     check("el contador no pasa del tope", st2["lecturas_ia"] == tope, (st2["lecturas_ia"], tope))
     sql("UPDATE contador SET n = 0 WHERE clave = 'lecturas_ia'")
+    # ---- Aviso solo para el panel: la IA ve con seguridad otras cifras en la foto (no frena la verificación ni se publica)
+    m8 = [m[0] for m in json.load(open("public/data/mesas/12.json"))["mesas"] if not m[0].startswith("12-002-")][66]
+    leida = cifras_ain(PSOE=34, PP=16)   # en la foto «pone» otra cosa en dos candidaturas (y lo leído sigue cuadrando)
+    s, rf1 = post_envio(cifras_ain(), variante=801, ip="10.80.0.1", mesa=m8, lectura=lectura_pares(leida))
+    s, rf2 = post_envio(cifras_ain(), variante=802, ip="10.80.0.2", mesa=m8, lectura=lectura_pares(cifras_ain())); cron(); cron()
+    s, q = get("/admin/api/mesa?id=" + m8, admin=True); fl = {e["hash"]: e["flags"] for e in q["mesas"][0]["envios"]}
+    check("si la IA ve con seguridad otras cifras, el envío lleva el aviso", "ia_cifras_distintas" in fl[rf1["hash"]] and "ia_cifras_distintas" not in fl[rf2["hash"]], fl)
+    s, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == m8)
+    check("…pero la mesa se verifica igual (solo es un aviso)", mm["estado"] == "verificada", mm["estado"])
+    check("…y el aviso no se publica", all("ia_cifras_distintas" not in f["f"] for f in mm["fotos"]), [f["f"] for f in mm["fotos"]])
+    s, q = get("/admin/api/cola?estado=cifras_ia", admin=True)
+    check("aparece en la cola «Verificadas en las que la IA lee otras cifras»", any(x["mesa_id"] == m8 for x in q["mesas"]), [x["mesa_id"] for x in q["mesas"]])
     # ---- Un acta fotografiada con luz cálida (bombilla, farola) sigue pareciendo un acta
     import tempfile
     im = ImageOps.exif_transpose(Image.open(ACTA)).convert("RGB"); R, G, B = im.split()
