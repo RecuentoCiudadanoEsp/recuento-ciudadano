@@ -158,9 +158,13 @@ if __name__ == "__main__":
     check("el panel sí ve la foto no pública", urllib.request.urlopen(rq).status == 200)
     def denunciar(h, ip):
         rq = urllib.request.Request(BASE + "/api/denuncia", data=json.dumps({"hash": h}).encode(), method="POST", headers={"content-type": "application/json", "cf-connecting-ip": ip})
-        return urllib.request.urlopen(rq).status
+        try: return urllib.request.urlopen(rq).status
+        except urllib.error.HTTPError as e: return e.code
     victima = pubs[0]
-    denunciar(victima, "10.20.0.1"); denunciar(victima, "10.20.0.1")
+    check("primera denuncia de una conexión: aceptada", denunciar(victima, "10.20.0.1") == 200)
+    check("repetir la misma foto desde la misma conexión: no da error", denunciar(victima, "10.20.0.1") == 200)
+    check("otra foto desde la misma conexión antes de 10 minutos: rechazada", denunciar(pubs[1], "10.20.0.1") == 429)
+    check("otra conexión sí puede denunciar esa otra foto", denunciar(pubs[1], "10.20.0.9") == 200)
     s, p = get("/api/public/prov/12.json"); cron(); s, p = get("/api/public/prov/12.json")
     check("una sola red denunciando (aunque repita) no oculta", next(f for x in p["mesas"] for f in x["fotos"] if f["h"] == victima)["pub"] == 1)
     denunciar(victima, "10.20.0.2"); cron(); s, p = get("/api/public/prov/12.json")

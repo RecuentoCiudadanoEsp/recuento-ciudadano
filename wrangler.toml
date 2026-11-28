@@ -54,6 +54,7 @@ MINUTOS_ENTRE_APUNTADOS = "15"
 MAX_APUNTADOS_IP_HORA = "30"
 MAX_CANCELAR_IP_10MIN = "20"
 DENUNCIAS_OCULTAR = "2"        # redes distintas que denuncian una foto para ocultarla automáticamente
+DENUNCIAS_MINUTOS = "10"       # cada conexión puede denunciar una foto cada tantos minutos
 # Cloudflare Access (panel): rellénalo al configurar Access. Sin esto el panel no abre fuera del modo pruebas.
 ACCESS_TEAM = "orange-night-ec12"   # equipo de Cloudflare Zero Trust: https://orange-night-ec12.cloudflareaccess.com
 ACCESS_AUD = "06011baec06e7746ba69988ed8c43dc4f176f2111cc8483ca853c5ac9ffc56d1"   # AUD Tag de la aplicación «Panel Recuento» (recuentociudadano.es/admin)
@@ -121,6 +122,7 @@ MINUTOS_ENTRE_APUNTADOS = "15"
 MAX_APUNTADOS_IP_HORA = "1000000"
 MAX_CANCELAR_IP_10MIN = "20"
 DENUNCIAS_OCULTAR = "2"        # redes distintas que denuncian una foto para ocultarla automáticamente
+DENUNCIAS_MINUTOS = "10"       # cada conexión puede denunciar una foto cada tantos minutos
 # Cloudflare Access (panel): rellénalo al configurar Access. Sin esto el panel no abre fuera del modo pruebas.
 ACCESS_TEAM = ""               # equipo de Cloudflare Zero Trust: https://NOMBRE.cloudflareaccess.com
 ACCESS_AUD = ""                # "Application Audience (AUD) Tag" de la aplicación de Access

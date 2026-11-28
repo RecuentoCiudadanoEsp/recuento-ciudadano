@@ -68,7 +68,8 @@ function config(env) {
   let zonas = []; try { zonas = JSON.parse(env.ZONAS_DIFUMINADO || "[]"); } catch {}
   return { nombre: env.NOMBRE || "Recuento Ciudadano", abre: env.ABRE, totales_desde: env.TOTALES_DESDE || env.ABRE,
     turnstile_sitekey: env.TURNSTILE_SITEKEY || "", zonas_difuminado: zonas, modo_pruebas: env.MODO_PRUEBAS === "1", lectura_ia: iaActiva(env),
-    apuntarse_hasta: env.APUNTARSE_HASTA || env.ABRE, minutos_entre_apuntados: Number(env.MINUTOS_ENTRE_APUNTADOS || 15) };
+    apuntarse_hasta: env.APUNTARSE_HASTA || env.ABRE, minutos_entre_apuntados: Number(env.MINUTOS_ENTRE_APUNTADOS || 15),
+    minutos_entre_denuncias: Number(env.DENUNCIAS_MINUTOS || 10) };
 }
 const abierto = (env) => env.MODO_PRUEBAS === "1" || ahora() >= Date.parse(env.ABRE);
 // Las cifras de votos y las fotos de las actas no se publican hasta que cierran todos los colegios (también en
@@ -237,7 +238,8 @@ async function servirFotoAdmin(env, tipo, hash) {
 }
 
 // ---------------------------------------------------------------- denuncias
-// Cualquiera puede denunciar una foto publicada. Con DENUNCIAS_OCULTAR redes distintas, se oculta sola
+// Cualquiera puede denunciar una foto publicada (una cada DENUNCIAS_MINUTOS minutos por conexión). Con DENUNCIAS_OCULTAR
+// redes distintas, se oculta sola
 // y pasa a la cola "Fotos sospechosas" del panel. Una foto aprobada en el panel ya no se oculta por denuncias.
 async function recibirDenuncia(req, env) {
   const b = await req.json().catch(() => ({}));
@@ -246,9 +248,14 @@ async function recibirDenuncia(req, env) {
   if (!(await turnstileOK(env, b.turnstile, ip))) return json({ error: "verificacion" }, 403);
   const ipHash = await huellaIP(env, ip);
   const t = ahora();
-  const rec = await env.DB.prepare("SELECT COUNT(*) AS n FROM denuncias WHERE ip_hash = ? AND ts > ?").bind(ipHash, t - 600000).first();
-  if (rec.n >= 20) return json({ error: "demasiadas_denuncias" }, 429);
   const e = await env.DB.prepare("SELECT mesa_id, prov FROM envios WHERE hash = ?").bind(b.hash).first(); if (!e) return json({ error: "no_encontrado" }, 404);
+  // Volver a denunciar la misma foto desde la misma conexión no suma nada: se contesta como si se hubiera enviado.
+  if (await env.DB.prepare("SELECT 1 FROM denuncias WHERE hash = ? AND ip_hash = ?").bind(b.hash, ipHash).first()) return json({ ok: true, repetida: true });
+  // Para que nadie pueda ocultar fotos en masa, cada conexión solo puede denunciar una foto cada DENUNCIAS_MINUTOS minutos.
+  const minutos = Number(env.DENUNCIAS_MINUTOS || 10);
+  const ult = await env.DB.prepare("SELECT MAX(ts) AS ts FROM denuncias WHERE ip_hash = ?").bind(ipHash).first();
+  if (ult && ult.ts && t - ult.ts < minutos * 60000)
+    return json({ error: "demasiadas_denuncias", minutos: Math.max(1, Math.ceil((minutos * 60000 - (t - ult.ts)) / 60000)) }, 429);
   await env.DB.prepare("INSERT OR IGNORE INTO denuncias (hash, ip_hash, ts) VALUES (?,?,?)").bind(b.hash, ipHash, t).run();
   const n = (await env.DB.prepare("SELECT COUNT(*) AS n FROM denuncias WHERE hash = ?").bind(b.hash).first()).n;
   const umbral = Number(env.DENUNCIAS_OCULTAR || 2);

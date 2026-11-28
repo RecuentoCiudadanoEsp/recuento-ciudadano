@@ -1331,7 +1331,8 @@ async function verMesa(id,refresco){
     h+=`<div class="row" style="margin-top:14px"><button id="btnShareM">Compartir esta mesa</button>${otra}</div>`;
     $("mesaCuerpo").innerHTML=h;
     document.querySelectorAll("[data-denunciar]").forEach(b=>b.onclick=async()=>{ if(!confirm("¿Denunciar esta foto? Úsalo si no es un acta o tiene contenido inapropiado. Si varias personas la denuncian, se oculta hasta que la revisemos.")) return;
-      b.disabled=true; b.textContent="Enviando…"; try{ const tk=await pase(); const r=await fetch("/api/denuncia",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({hash:b.dataset.denunciar,turnstile:tk})}); b.textContent=r.ok?"Denuncia enviada, gracias":"No se pudo enviar"; }catch(e){ b.textContent="No se pudo enviar"; } });
+      b.disabled=true; b.textContent="Enviando…"; try{ const tk=await pase(); const r=await fetch("/api/denuncia",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({hash:b.dataset.denunciar,turnstile:tk})}); const d=await r.json().catch(()=>({}));
+      b.textContent=r.ok?"Denuncia enviada, gracias":d.error==="demasiadas_denuncias"?`Solo se puede denunciar una foto cada ${CFG.minutos_entre_denuncias||10} minutos. Prueba dentro de ${d.minutos||10} min`:"No se pudo enviar"; if(!r.ok&&d.error==="demasiadas_denuncias") b.disabled=false; }catch(e){ b.textContent="No se pudo enviar"; } });
     $("mesaCuerpo").querySelectorAll("[data-ampliar]").forEach(a=>a.onclick=e=>{ e.preventDefault(); verFoto(a.dataset.ampliar); });
     $("btnShareM").onclick=()=>compartir(`Acta de la mesa ${pt[4]} de ${muni} (sección ${seccTxt(pt[3])}), con sus fotos:`,`${location.origin}/#mesa=${id}`);
   }catch(e){ if(!refresco) $("mesaCuerpo").innerHTML='<div class="meta">No se ha podido cargar la mesa.</div>'; }
