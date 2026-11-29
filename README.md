@@ -198,7 +198,7 @@ que esperan lectura también salen ahí). Modelo: Llama 4 Scout
 (`@cf/meta/llama-4-scout-17b-16e-instruct`), elegido tras compararlo con otros modelos de visión de Workers AI sobre actas
 reales: es el que mejor lee las cifras manuscritas. Coste: Workers AI regala 10.000 "neuronas" al día (unas 120 fotos) y
 después cobra unos 0,0009 $ por foto (unas 80 neuronas; reducir la foto no lo abarata con este modelo). **Red de seguridad:**
-`MAX_LECTURAS_IA` (100.000 por defecto, unos 88 $ como máximo; con 40.000 mesas se esperan unas 88.000 lecturas, ≈ 77 $). Al llegar, se dejan de hacer lecturas: la web sigue
+`MAX_LECTURAS_IA` (170.000 en la versión pública, unos 150 $ como máximo; con 40.000 mesas se esperan unas 88.000 lecturas, ≈ 77 $). Al llegar, se dejan de hacer lecturas: la web sigue
 igual, sin sugerencias, y las fotos de mesas verificadas esperan en la cola **Fotos aún sin leer** del panel. El tope cuenta
 solo las lecturas hechas: si el servicio no llega a leer una foto (no se cobra), no se descuenta. Con `LECTURA_IA = "0"` el coste es cero. El panel
 muestra cuántas lecturas se llevan. Workers AI tiene límites de peticiones por minuto: en el pico, algunas personas no
