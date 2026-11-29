@@ -793,7 +793,8 @@ $("foto").addEventListener("change",async e=>{ const f=e.target.files[0]; if(!f)
   try{ IMG=await createImageBitmap(f,{imageOrientation:"from-image"}); }catch(err){ IMG=await createImageBitmap(f); }
   ROT=0; RECTS=[]; LECTURA=null; tapar(false); $("editorBox").classList.remove("hide"); $("lblFoto").textContent="Hacer otra foto"; $("recuperado").classList.add("hide");
   dibujar(); revisarEncuadre(); pedirLectura(); validar(); });
-function lienzo(maxW){ const rot=ROT%180!==0; const w0=rot?IMG.height:IMG.width, h0=rot?IMG.width:IMG.height; const s=Math.min(1,maxW/w0);
+// La foto se reduce a maxW de ancho y como mucho el doble de alto: así nunca pasa de lo que el servidor acepta abrir.
+function lienzo(maxW){ const rot=ROT%180!==0; const w0=rot?IMG.height:IMG.width, h0=rot?IMG.width:IMG.height; const s=Math.min(1,maxW/w0,2*maxW/h0);
   const c=document.createElement("canvas"); c.width=Math.round(w0*s); c.height=Math.round(h0*s); const x=c.getContext("2d");
   x.translate(c.width/2,c.height/2); x.rotate(ROT*Math.PI/180); const dw=(rot?c.height:c.width), dh=(rot?c.width:c.height); x.drawImage(IMG,-dw/2,-dh/2,dw,dh); x.setTransform(1,0,0,1,0,0);
   x.fillStyle="#2b2b2b"; for(const r of [...AUTO(),...RECTS]) x.fillRect(r.fx*c.width,r.fy*c.height,r.fw*c.width,r.fh*c.height); return c; }
@@ -917,7 +918,9 @@ const ERRORES={cerrado:"Los envíos aún no están abiertos.",plazo_terminado:"E
 $("btnEnviar").addEventListener("click",async()=>{
   const {listo,m,c}=comprobar(); if(!listo) return; ENVIANDO=true; validar(); $("resultado").innerHTML='<span class="spinner"></span> Preparando la foto…';
   try{
-    const grande=lienzo(1600), peq=lienzo(480); const foto=await aBlob(grande,0.8), mini=await aBlob(peq,0.65); const hash=await sha256(foto);
+    const grande=lienzo(1600), peq=lienzo(480); let foto=await aBlob(grande,0.8); const mini=await aBlob(peq,0.65);
+    // Si aun así la foto pesa más de lo que admite el servidor (2,5 MB), se comprime un poco más antes de enviarla
+    if(foto.size>2400000) foto=await aBlob(grande,0.6); const hash=await sha256(foto);
     if(!abierto()){ borrarBorrador(); $("resultado").innerHTML=`<div class="banner b-ok"><b>Práctica completada.</b> Tu envío estaría listo: foto de ${Math.round(foto.size/1024)} KB, huella <span class="mono">${hash.slice(0,16)}…</span>. El día de las elecciones será igual.</div>`; return; }
     $("resultado").innerHTML='<span class="spinner"></span> Comprobando que no eres un robot…';
     const tk=await pase(); if(CFG.turnstile_sitekey&&!tk){ $("resultado").innerHTML='<div class="banner b-warn">Completa la verificación antirrobots de arriba y vuelve a pulsar Enviar.</div>'; return; }

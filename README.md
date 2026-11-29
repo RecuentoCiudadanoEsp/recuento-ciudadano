@@ -29,7 +29,7 @@ Coste estimado del mes de las elecciones: plan Workers de pago (5 $) + R2 (1–2
 
 | | Pública | Pruebas |
 |---|---|---|
-| Dirección | https://recuentociudadano.es | https://recuento-ciudadano-pruebas.recuentociudadanoesp.workers.dev |
+| Dirección | https://recuentociudadano.es | Subdominio `workers.dev` de la cuenta, protegido con Cloudflare Access |
 | Worker | `recuento-ciudadano` | `recuento-ciudadano-pruebas` |
 | Rama de GitHub | `main` | `pruebas` |
 | Base de datos / fotos | `recuento` / `recuento-fotos` | `recuento-pruebas` / `recuento-fotos-pruebas` |
@@ -138,18 +138,30 @@ la web no deja y el servidor la rechaza.
   todas las fotos coincidentes vienen de la misma IP y esa IP ha enviado actas de muchas mesas en una hora
   (`MAX_MESAS_RED_HORA`, 8 por defecto), cuentan como una sola fuente.
 - **Pendiente:** un solo envío. Se muestra, pero no cuenta en los totales.
-- **En conflicto:** envíos válidos con cifras distintas. Va a la cola del panel.
+- **Mi mesa no aparece:** como mucho una mesa nueva por navegador cada `MINUTOS_MESA_NUEVA` minutos (10) y
+  `MAX_MESAS_NUEVAS_IP_HORA` (10) por conexión y hora. Varias fotos de la misma mesa nueva cuentan como una.
+- **En conflicto:** envíos válidos con cifras distintas. Va a la cola del panel. Una versión distinta solo abre un
+  conflicto si tiene peso: la envían al menos dos navegadores desde dos redes distintas, o la lectura automática de su foto
+  ve exactamente esas cifras. Si una mesa ya está verificada y llega un único envío con otras cifras, la mesa sigue
+  verificada; ese envío se ve en la ficha, no cuenta ni se publica su foto, y aparece en la cola del panel
+  **Verificadas con otra versión**. Así un envío suelto, por error o a propósito, no quita la verificación a una mesa.
 - **En revisión:** la mesa es nueva ("Mi mesa no aparece") o el envío tiene alertas (foto
   anterior al cierre, muchas mesas desde el mismo dispositivo —`MAX_MESAS_DISPOSITIVO_30MIN`: a partir de la 9.ª mesa
   distinta en media hora—, o la lectura automática dice que no es un acta). No cuenta hasta que lo revises.
   (El servidor aún admite una comprobación de distancia al colegio, `DISTANCIA_MAX_METROS`, pero la lista oficial de
   mesas no trae coordenadas de los colegios y el formulario ya no pide la ubicación, así que no se aplica.)
-- **Validada:** has marcado un envío como válido en el panel; manda sobre lo demás.
+- **Validada:** has marcado un envío como válido en el panel; manda sobre lo demás. En una mesa validada solo se publican
+  las fotos validadas o aprobadas en el panel: las que lleguen después no salen solas, aunque traigan las mismas cifras.
 
 **Qué fotos son públicas.** Una foto solo se muestra cuando su mesa está verificada (y la foto coincide con la
 versión verificada) o cuando la has validado tú. Las de mesas pendientes, en conflicto o en revisión no se ven: en la
 ficha aparece el envío con sus cifras y el aviso "se publicará cuando otra persona envíe la misma acta". Así nadie puede
 publicar una imagen cualquiera subiéndola una vez. Tú las ves todas en el panel.
+
+**Tamaño de la foto.** La web reduce cada foto a 1600 px de ancho (y como mucho el doble de alto). El servidor lee el
+tamaño en la cabecera del archivo antes de abrir la imagen y rechaza las de más de 6 megapíxeles o 4000 px de lado:
+abrir una imagen enorme gastaría más memoria de la que tiene y harían fallar a la vez los envíos de otras personas. Los
+límites de envíos por conexión y navegador también se comprueban antes de abrirla.
 
 **Comprobaciones de la foto.** Al recibirla, el servidor mira que la zona de nombres esté tapada (la web la tapa siempre;
 esto pilla a quien se salta la web) y que la imagen parezca papel (sin mucho color ni tonos de piel). Antes de medir los
@@ -158,7 +170,8 @@ cosa. Si falla algo, la foto queda en **cuarentena**: no se publica nunca aunque
 
 **Lectura automática (Workers AI, `LECTURA_IA = "1"`).** Un modelo de visión lee cada foto: cifras, si es un acta y si es
 inapropiada. Sirve para tres cosas:
-- El formulario **no** muestra lo que se lee en la foto. Se probó a enseñar la lectura debajo de cada casilla, con su
+- El formulario **no** muestra lo que se lee en la foto. Las fotos se leen solo cuando se envían: la lectura a petición (`/api/leer`) solo
+  existe en la versión de pruebas, para comparar modelos, así que nadie puede gastar el cupo de lecturas sin enviar nada. Se probó a enseñar la lectura debajo de cada casilla, con su
   fiabilidad (letra y número), pero con actas escritas a mano el modelo a veces desplazaba las cifras de una fila a otra
   y aun así parecía seguro: una casilla bien copiada podía salir marcada y animar a «corregirla» con una cifra errónea
   (y si dos personas lo hicieran, la mesa se verificaría con cifras falsas). La lectura se hace en el servidor con cada

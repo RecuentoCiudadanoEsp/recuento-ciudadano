@@ -15,7 +15,8 @@ from PIL import Image, ImageDraw, ImageOps
 sys.path.insert(0, "test")
 import api_test as T
 
-BASE = "https://recuento-ciudadano-pruebas.recuentociudadanoesp.workers.dev"
+# Dirección de la versión de pruebas: se indica al lanzarlo, por ejemplo  BASE=https://... python3 test/ensayo_panel.py CARPETA
+BASE = os.environ.get("BASE") or sys.exit("Falta la dirección de la versión de pruebas en la variable BASE")
 MARCA = "envio-simulado-de-pruebas"   # sustituye al token de Turnstile (solo vale en la versión de pruebas)
 carpeta = sys.argv[1]; os.makedirs(carpeta, exist_ok=True)
 foto_valencia = sys.argv[2] if len(sys.argv) > 2 else T.ACTA

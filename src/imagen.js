@@ -8,9 +8,38 @@ const decode = jpegDecoder.decode || jpegDecoder;
 
 export const COLOR_TAPADO = 43; // #2b2b2b
 
+// Tamaño máximo de foto que se abre. La web reduce cada foto a 1600 px de ancho (y como mucho el doble de alto) antes de
+// subirla, así que una foto real nunca pasa de unos 5 megapíxeles. Una imagen más grande no viene de la web: abrirla
+// gastaría más memoria de la que tiene el servidor y fallarían a la vez los envíos de otras personas.
+export const MAX_MEGAPIXELES = 6;
+export const MAX_LADO = 4000;
+
+// Lee el ancho y el alto de un JPEG en su cabecera, sin abrir la imagen (no gasta memoria). Devuelve null si no los encuentra.
+export function dimensionesJPEG(buf) {
+  const u = new Uint8Array(buf); let i = 2;
+  while (i + 9 < u.length) {
+    if (u[i] !== 0xff) return null;
+    const tipo = u[i + 1];
+    if (tipo === 0xff) { i++; continue; }                 // relleno entre marcas
+    if (tipo === 0xd8 || (tipo >= 0xd0 && tipo <= 0xd7)) { i += 2; continue; }
+    const len = (u[i + 2] << 8) | u[i + 3];
+    // Marcas «SOF» (inicio de imagen): llevan el alto y el ancho. 0xC4, 0xC8 y 0xCC son otras marcas con número parecido.
+    if (tipo >= 0xc0 && tipo <= 0xcf && tipo !== 0xc4 && tipo !== 0xc8 && tipo !== 0xcc)
+      return { alto: (u[i + 5] << 8) | u[i + 6], ancho: (u[i + 7] << 8) | u[i + 8] };
+    if (tipo === 0xda || len < 2) return null;            // empiezan los datos de la imagen sin haber visto el tamaño
+    i += 2 + len;
+  }
+  return null;
+}
+// La imagen se puede abrir sin riesgo: tamaño conocido y dentro de los límites
+export function tamanoAceptable(buf, maxLado = MAX_LADO) {
+  const d = dimensionesJPEG(buf);
+  return !!d && d.ancho > 0 && d.alto > 0 && d.ancho <= maxLado && d.alto <= maxLado && d.ancho * d.alto <= MAX_MEGAPIXELES * 1e6;
+}
+
 export function analizarJPEG(buf, zonas) {
   let img;
-  try { img = decode(new Uint8Array(buf), { useTArray: true, formatAsRGBA: true, maxResolutionInMP: 30, maxMemoryUsageInMB: 256 }); }
+  try { img = decode(new Uint8Array(buf), { useTArray: true, formatAsRGBA: true, maxResolutionInMP: MAX_MEGAPIXELES, maxMemoryUsageInMB: 80 }); }
   catch { return { ok: false, error: "no_decodifica" }; }
   const { width: W, height: H, data: D } = img;
   // muestreo en rejilla (~40.000 puntos) para que cueste poco

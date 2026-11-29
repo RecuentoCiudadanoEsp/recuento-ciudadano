@@ -83,11 +83,11 @@ def cifras_ain(**cambios):
     v.update(cambios)
     return {"electores": 121, "votantes": 96, "nulos": 1, "blanco": 1, "cand": {cands[k]: n for k, n in v.items()}}
 
-def post_nueva(mesa, variante, ip):
+def post_nueva(mesa, variante, ip, disp=None):
     import types
     img = tapar(ImageOps.exif_transpose(Image.open(ACTA)).convert("RGB").rotate(variante * 0.3, fillcolor="white"))
     foto = jpeg(img, 1600, 80, lectura_de(cifras_ain())); mini = jpeg(img, 480, 65)
-    datos = {"mesa_id": mesa, "mesa_nueva": True, "cifras": cifras_ain(), "hash": hashlib.sha256(foto).hexdigest(), "dhash": f"{variante:016x}", "dispositivo": uuid.uuid4().hex}
+    datos = {"mesa_id": mesa, "mesa_nueva": True, "cifras": cifras_ain(), "hash": hashlib.sha256(foto).hexdigest(), "dhash": f"{variante:016x}", "dispositivo": disp or uuid.uuid4().hex}
     body, bnd = multipart({"foto": foto, "mini": mini, "datos": json.dumps(datos)})
     req = urllib.request.Request(BASE + "/api/envio", data=body, method="POST", headers={"content-type": f"multipart/form-data; boundary={bnd}", "cf-connecting-ip": ip})
     try:
@@ -105,7 +105,7 @@ if __name__ == "__main__":
     cron(); s, p = get("/api/public/prov/12.json"); m = next((x for x in p["mesas"] if x["id"] == "12-002-01-001-U"), None)
     check("mesa de Aín verificada con 2 fuentes", m and m["estado"] == "verificada" and m["indep"] == 2, m and (m["estado"], m["indep"]))
     s, r = post_envio(cifras_ain(PP=29, PSOE=21), variante=2, ip="10.0.0.3"); check("versión alterada que cuadra aceptada", s == 200 and r["cuadra"], r)
-    cron(); s, p = get("/api/public/prov/12.json"); m = next(x for x in p["mesas"] if x["id"] == "12-002-01-001-U")
+    cron(); cron(); s, p = get("/api/public/prov/12.json"); m = next(x for x in p["mesas"] if x["id"] == "12-002-01-001-U")
     check("mesa pasa a conflicto", m["estado"] == "conflicto", m["estado"])
     s, r = post_envio(cifras_ain(VOX=19), variante=3, ip="10.0.0.4"); check("acta que no cuadra RECHAZADA", s == 400 and r["error"] == "no_cuadra", r)
     s, r = post_envio({"electores": 121, "votantes": 96, "nulos": 1, "blanco": 1, "cand": {}}, variante=4, ip="10.0.0.5"); check("cifras incompletas rechazadas", s == 400, r)
@@ -299,7 +299,8 @@ if __name__ == "__main__":
     s, r = get("/admin/api/reabrir_mesa", admin=True, method="POST", body={"mesa_id": m4}); cron()
     s2, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == m4)
     s3, q = get("/admin/api/mesa?id=" + m4, admin=True)
-    check("«Volver a revisar esta mesa» deshace la validación", s == 200 and mm["estado"] == "conflicto" and all(e["estado"] == "pendiente" for e in q["mesas"][0]["envios"]), (mm["estado"], r))
+    # (sin la validación vuelve a quedar verificada: la versión mala es un solo envío y su foto no ve esas cifras)
+    check("«Volver a revisar esta mesa» deshace la validación", s == 200 and mm["estado"] == "verificada" and all(e["estado"] == "pendiente" for e in q["mesas"][0]["envios"]), (mm["estado"], r))
     s, r = get("/admin/api/acciones?mesa=" + m4, admin=True); check("y queda anotado en el registro", r["acciones"][0]["decision"] == "reabierta", r["acciones"][:1])
     # ---- Registro de decisiones encadenado: se comprueba con el mismo programa que puede usar cualquiera
     import importlib.util
@@ -464,4 +465,50 @@ if __name__ == "__main__":
     s1, r1 = post_envio(cifras_ain(), variante=777, mesa="12-003-01-001-A", ip="10.80.0.1", dhash="00000000000000c7")
     s2, r2 = post_envio(cifras_ain(), variante=778, mesa="12-004-01-001-U", ip="10.80.0.2", dhash="00000000000000c7")
     check("misma huella visual en dos mesas distintas: el envío no se descarta", s1 == 200 and not r1.get("ya_enviada") and s2 == 200 and not r2.get("ya_enviada") and "foto_reutilizada" not in r2.get("avisos", []), (r1, r2))
+    # ---- Una versión distinta enviada por una sola fuente no quita la verificación a una mesa
+    lib = [m[0] for m in json.load(open("public/data/mesas/12.json"))["mesas"] if not m[0].startswith(("12-002-", "12-003-", "12-004-"))][40:50]
+    ma = lib[0]
+    post_envio(cifras_ain(), variante=900, ip="10.90.0.1", mesa=ma); post_envio(cifras_ain(), variante=901, ip="10.90.0.2", mesa=ma); cron(); cron()
+    # otras cifras, desde una sola fuente, y la lectura de su foto no ve esas cifras (ve las buenas)
+    s, r = post_envio(cifras_ain(PP=29, PSOE=21), variante=902, ip="10.90.0.3", mesa=ma, lectura=lectura_de(cifras_ain())); hd = r.get("hash"); cron(); cron()
+    s, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == ma)
+    check("un único envío con otras cifras: la mesa sigue verificada", mm["estado"] == "verificada", mm["estado"])
+    check("y la foto de ese envío no se publica", next(f for f in mm["fotos"] if f["h"] == hd)["pub"] == 0)
+    s, q = get("/admin/api/cola?estado=otra_version", admin=True)
+    check("la mesa aparece en la cola «Verificadas con otra versión»", s == 200 and any(x["mesa_id"] == ma for x in q["mesas"]), s)
+    # la misma versión distinta desde una segunda red y otro navegador: ya tiene peso y abre el conflicto
+    post_envio(cifras_ain(PP=29, PSOE=21), variante=903, ip="10.90.0.4", mesa=ma, lectura=lectura_de(cifras_ain())); cron(); cron()
+    s, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == ma)
+    check("la versión distinta desde dos redes abre el conflicto", mm["estado"] == "conflicto", mm["estado"])
+    # varios «navegadores» desde la misma red no bastan
+    mb = lib[1]
+    post_envio(cifras_ain(), variante=910, ip="10.91.0.1", mesa=mb); post_envio(cifras_ain(), variante=911, ip="10.91.0.2", mesa=mb); cron(); cron()
+    for k in range(3): post_envio(cifras_ain(PP=29, PSOE=21), variante=912 + k, ip="10.91.0.9", mesa=mb, lectura=lectura_de(cifras_ain()))
+    cron(); cron(); s, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == mb)
+    check("tres navegadores distintos desde una misma red no quitan la verificación", mm["estado"] == "verificada", mm["estado"])
+    # ---- En una mesa validada a mano, una foto que llega después no se publica sola
+    mc = lib[2]
+    post_envio(cifras_ain(), variante=920, ip="10.92.0.1", mesa=mc); post_envio(cifras_ain(PP=29, PSOE=21), variante=921, ip="10.92.0.2", mesa=mc); cron(); cron()
+    s, q = get("/admin/api/mesa?id=" + mc, admin=True); buena = next(e["firma"] for e in q["mesas"][0]["envios"] if e["cifras"]["cand"][cands["PP"]] == 19)
+    get("/admin/api/resolver_mesa", admin=True, method="POST", body={"mesa_id": mc, "firma": buena}); cron()
+    s, r = post_envio(cifras_ain(), variante=922, ip="10.92.0.3", mesa=mc); hn = r.get("hash"); cron(); cron()
+    s, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == mc)
+    check("mesa validada: la foto validada se publica", mm["estado"] == "validada" and any(f["pub"] == 1 for f in mm["fotos"] if f["h"] != hn), [(f["h"][:6], f["pub"]) for f in mm["fotos"]])
+    check("mesa validada: una foto nueva con las mismas cifras no se publica sola", next(f for f in mm["fotos"] if f["h"] == hn)["pub"] == 0)
+    # ---- Imagen enorme (que la web nunca manda): se rechaza sin abrirla
+    grande = io.BytesIO(); Image.new("RGB", (4000, 4000), (240, 240, 235)).save(grande, "JPEG", quality=50); grande = grande.getvalue()
+    mini = jpeg(tapar(ImageOps.exif_transpose(Image.open(ACTA)).convert("RGB")), 480, 65)
+    datos = {"mesa_id": lib[3], "cifras": cifras_ain(), "hash": hashlib.sha256(grande).hexdigest(), "dispositivo": uuid.uuid4().hex}
+    body, bnd = multipart({"foto": grande, "mini": mini, "datos": json.dumps(datos)})
+    try: urllib.request.urlopen(urllib.request.Request(BASE + "/api/envio", data=body, method="POST", headers={"content-type": f"multipart/form-data; boundary={bnd}", "cf-connecting-ip": "10.93.0.1"})); sb, rb = 200, {}
+    except urllib.error.HTTPError as e: sb, rb = e.code, json.loads(e.read())
+    check(f"foto de 4000×4000 ({len(grande) // 1000} KB) rechazada antes de abrirla", sb == 400 and rb.get("error") == "tamano_foto", (sb, rb))
+    # ---- «Mi mesa no aparece»: una mesa nueva por navegador cada 10 minutos
+    dn = uuid.uuid4().hex
+    s1, r1 = post_nueva("12-005-01-001-X", 930, "10.94.0.1", disp=dn)
+    s2, r2 = post_nueva("12-005-01-001-X", 931, "10.94.0.1", disp=dn)
+    s3, r3 = post_nueva("12-005-01-001-Y", 932, "10.94.0.1", disp=dn)
+    check("mesa nueva: la primera se acepta y otra foto de la misma también", s1 == 200 and s2 == 200, (s1, r1, s2, r2))
+    check("mesa nueva: una segunda mesa nueva del mismo navegador espera", s3 == 429 and r3.get("error") == "demasiadas_mesas_nuevas", (s3, r3))
+    s, q = get("/admin/api/mesa?id=12-005-01-001-Y", admin=True); check("y esa mesa no llega a crearse", s == 404, s)
     print("\nRESULTADO:", "todo correcto" if ok else "HAY FALLOS")
