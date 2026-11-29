@@ -50,5 +50,17 @@ export default async function espejo(peticion) {
   salida.delete("content-encoding"); salida.delete("content-length");
   const destinoLoc = salida.get("location");
   if (destinoLoc && destinoLoc.startsWith(destino)) salida.set("location", destinoLoc.slice(destino.replace(/\/+$/, "").length) || "/");
+
+  // Caché en Vercel: lo que es igual para todo el mundo (la web, el mapa, los datos públicos y las fotos publicadas)
+  // se guarda unos minutos en Vercel, para que miles de visitas no pasen cada una por esta función. Así se gasta
+  // mucho menos del cupo gratuito de Vercel. Nunca se guarda nada del panel, ni envíos, ni respuestas privadas.
+  const cc = salida.get("cache-control") || "";
+  const publica = ["GET", "HEAD"].includes(peticion.method) && respuesta.status === 200 && !ruta.startsWith("/admin")
+    && !peticion.headers.get("authorization") && !/private|no-store/.test(cc);
+  if (publica) {
+    // Datos de /api/: el mismo tiempo que indica la web (máximo 5 min). Archivos de la web: 5 min.
+    const segundos = Math.min(ruta.startsWith("/api/") ? Number((cc.match(/max-age=(\d+)/) || [])[1] || 0) : 300, 300);
+    if (segundos > 0) salida.set("vercel-cdn-cache-control", `max-age=${segundos}`);
+  }
   return new Response(respuesta.body, { status: respuesta.status, headers: salida });
 }
