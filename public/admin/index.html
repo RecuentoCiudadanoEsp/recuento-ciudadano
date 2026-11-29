@@ -74,9 +74,9 @@ td.ia{color:var(--muted)} td.iadif{background:var(--bad-soft); color:var(--bad);
 "use strict";
 const $=id=>document.getElementById(id); let TOK=sessionStorage.getItem("rc-admin")||"";
 // Motivos para retirar una foto. El elegido se publica en el registro de decisiones, así que es obligatorio elegir uno.
-const MOTIVOS=["No es un acta","No corresponde a esa mesa","Ilegible","Cifras mal copiadas respecto a la foto","Duplicada","Posible manipulación","Contenido inapropiado","Muestra datos personales","Otro"];
+const MOTIVOS=["Es un acta del Senado","No es un acta","No corresponde a esa mesa","Ilegible","Cifras mal copiadas respecto a la foto","Duplicada","Posible manipulación","Contenido inapropiado","Muestra datos personales","Otro"];
 const selMotivo=h=>`<select data-m="${h}"><option value="">Motivo para retirar…</option>${MOTIVOS.map(x=>`<option>${x}</option>`).join("")}</select>`;
-const FLAGS={galeria:"Foto elegida de la galería (no hecha con la cámara al enviar)",nombres_sin_tapar:"La zona de nombres no está tapada",no_parece_acta:"No parece un acta (colores, piel o mucho fondo)",ia_no_acta:"La lectura automática dice que no es un acta",ia_inapropiada:"La lectura automática la marca como inapropiada",foto_aprobada:"Foto revisada y aprobada",red_muchas_mesas:"Red (IP) que ha enviado muchas mesas en una hora",mesa_nueva:"Mesa no incluida en la lista: confirmar o reasignar",foto_reutilizada:"Foto repetida en otra mesa",foto_antes_apertura:"Foto anterior al cierre",muchas_mesas:"Muchas mesas desde el mismo dispositivo",lejos:"Lejos del colegio",censo_distinto:"Electores distintos al censo",ia_cifras_distintas:"La lectura automática ve con seguridad otras cifras en la foto (solo aviso)"};
+const FLAGS={cifras_corregidas:"Cifras corregidas a mano en la revisión",galeria:"Foto elegida de la galería (no hecha con la cámara al enviar)",nombres_sin_tapar:"La zona de nombres no está tapada",no_parece_acta:"No parece un acta (colores, piel o mucho fondo)",ia_no_acta:"La lectura automática dice que no es un acta",ia_inapropiada:"La lectura automática la marca como inapropiada",foto_aprobada:"Foto revisada y aprobada",red_muchas_mesas:"Red (IP) que ha enviado muchas mesas en una hora",mesa_nueva:"Mesa no incluida en la lista: confirmar o reasignar",foto_reutilizada:"Foto repetida en otra mesa",foto_antes_apertura:"Foto anterior al cierre",muchas_mesas:"Muchas mesas desde el mismo dispositivo",lejos:"Lejos del colegio",censo_distinto:"Electores distintos al censo",ia_cifras_distintas:"La lectura automática ve con seguridad otras cifras en la foto (solo aviso)"};
 async function api(path,opts={}){ const r=await fetch("/admin/api/"+path,{...opts,headers:{...(opts.headers||{}),authorization:"Bearer "+TOK,"content-type":"application/json"}});
   if(r.status===403){ $("app").style.display="none"; $("login").style.display="flex"; $("loginInfo").textContent="Acceso bloqueado: falta configurar Cloudflare Access o no has entrado con tu correo."; throw new Error("403"); }
   if(r.status===401){ $("app").style.display="none"; $("login").style.display="flex"; $("loginInfo").textContent="Contraseña incorrecta."; throw new Error("401"); } return r.json(); }
@@ -107,7 +107,7 @@ const recargar=()=>VISTA.modo==="mesa"?abrirMesa(VISTA.id):cargar();
 const esc=t=>String(t??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
 // ---------- registro de decisiones ----------
 const ACCION={valida:"Cifras validadas",invalida:"Invalidada",pendiente:"Decisión deshecha",foto_aprobada:"Foto aprobada",foto_retapada:"Nombres tapados a mano",
-  reasignada:"Foto reasignada a esta mesa",mesa_confirmada:"Mesa nueva confirmada",reabierta:"Mesa reabierta para revisar de nuevo"};
+  reasignada:"Foto reasignada a esta mesa",mesa_confirmada:"Mesa nueva confirmada",reabierta:"Mesa reabierta para revisar de nuevo",cifras_corregidas:"Cifras corregidas a mano"};
 const filaAccion=(a,conMesa)=>`<tr><td class="meta">${new Date(a.ts).toLocaleString("es-ES")}</td>${conMesa?`<td><a href="#" class="mono" data-abrir="${esc(a.mesa_id)}">${esc(a.mesa_id)}</a></td>`:""}<td>${esc(ACCION[a.decision]||a.decision)}</td><td class="meta">${esc(a.motivo||"")}</td><td class="mono meta">${a.hash&&a.hash!=="-"?esc(a.hash.slice(0,10))+"…":""}</td></tr>`;
 function pintarAcciones(acc){
   if(!acc.length){ $("cola").innerHTML='<div class="card meta">Todavía no hay ninguna decisión.</div>'; return; }
@@ -152,7 +152,7 @@ function pintarMesa(m){
       ${Object.keys(porCampo).length?`<div class="aviso">En sus fotos se lee otra cosa: ${Object.entries(porCampo).map(([l,set])=>`<b>${l}</b> (foto: ${[...set].join("/")}, enviado: ${val(v.cifras,(CAMPOS(m).find(c=>c[1]===l)||[])[0])})`).join(" · ")}</div>`:""}
       ${v.avisos.length?`<div class="flag" style="margin-top:6px">${v.avisos.join(" · ")}</div>`:""}
       <div class="miniaturas">${v.es.map(e=>img(e.hash)).join("")}</div>
-      <div class="row" style="margin-top:8px"><button class="ok" data-resolver="${m.mesa_id}" data-firma="${encodeURIComponent(v.firma)}">Esta es la buena</button>
+      <div class="row" style="margin-top:8px"><button class="ok" data-resolver="${m.mesa_id}" data-firma="${encodeURIComponent(v.firma)}">Esta es la buena</button>${v.es.length===1?`<button data-corregir="${v.es[0].hash}" data-mesa="${m.mesa_id}">Corregir cifras</button>`:""}
       <details><summary class="meta">Opciones por foto</summary>${v.es.map(e=>porFoto(e,m)).join("")}</details></div></div>`; }).join("");
   const invalidas=m.envios.filter(e=>e.estado==="invalida");
   return `<div class="card"><div class="row" style="justify-content:space-between"><div><h2 class="mono"><a href="#" data-abrir="${m.mesa_id}" title="Abrir solo esta mesa, con su historial">${m.mesa_id}</a></h2><div class="meta">${m.municipio||""}${m.local?" · "+m.local:""} · censo ${m.censo??"—"} · ${m.n_envios||0} envíos</div></div><span class="pill p-${m.estado}">${m.estado||"sin envíos"}</span></div>
@@ -163,7 +163,7 @@ function pintarMesa(m){
     <datalist id="dl-${m.mesa_id}" data-prov="${m.prov}" data-muni="${m.muni||m.mesa_id.split("-")[1]}"></datalist></div>`;
 }
 function porFoto(e,m){ return `<div class="env ${e.estado}" style="margin-top:8px"><div class="row" style="justify-content:space-between"><span class="pill p-${e.estado}">${e.estado}${e.motivo?": "+e.motivo:""}</span><span class="meta">${new Date(e.ts).toLocaleString("es-ES")} · disp. ${e.disp} · red ${e.red} · ${e.publica?"pública":"no pública"}${e.denuncias?` · ${e.denuncias} denuncia(s)`:""}</span></div>
-  <div class="row" style="margin-top:6px">${e.estado!=="invalida"?`<button data-tapar="${e.hash}">Tapar nombres</button>`:""}<button class="ok" data-h="${e.hash}" data-d="valida">Validar cifras</button>${selMotivo(e.hash)}<button class="bad" data-h="${e.hash}" data-d="invalida">Invalidar</button>
+  <div class="row" style="margin-top:6px">${e.estado!=="invalida"?`<button data-tapar="${e.hash}">Tapar nombres</button>`:""}<button class="ok" data-h="${e.hash}" data-d="valida">Validar cifras</button><button data-corregir="${e.hash}" data-mesa="${m.mesa_id}">Corregir cifras</button>${selMotivo(e.hash)}<button class="bad" data-h="${e.hash}" data-d="invalida">Invalidar</button>
   ${e.estado!=="pendiente"?`<button data-h="${e.hash}" data-d="pendiente">Deshacer</button>`:""}<input list="dl-${m.mesa_id}" data-r="${e.hash}" placeholder="Reasignar a mesa…" size="18" class="mono"><button data-reasignar="${e.hash}">Reasignar</button></div>
   <div class="mono meta" style="margin-top:4px">${e.hash}</div></div>`; }
 
@@ -210,7 +210,8 @@ function pintarEspera(m){ const campos=CAMPOS(m);
     <p class="meta">Mira la foto: si es el acta de esta mesa y no se ven nombres, <b>Aprobar</b> la publica (si se ve alguno, <b>Tapar nombres y aprobar</b>). <b>Retirar</b> la quita. <b>Leer con IA</b> gasta una lectura.</p>
     <div class="row"><button data-tapar="${e.hash}">Tapar nombres y aprobar</button><button class="ok" data-aprobar="${e.hash}">Aprobar foto</button>${selMotivo(e.hash)}<button class="bad" data-h="${e.hash}" data-d="invalida">Retirar</button><button data-leerfoto="${e.hash}">Leer con IA</button></div></div></div></div>`; }).join(""); }
 
-function pintar(mesas, modo){
+let MESAS_PINTADAS=[];
+function pintar(mesas, modo){ MESAS_PINTADAS=mesas;
   if(!mesas.length){ $("cola").innerHTML='<div class="card meta">No hay nada en esta cola.</div>'; return; }
   $("cola").innerHTML = modo==="fotos" ? mesas.map(pintarFotos).join("") : modo==="espera" ? mesas.map(pintarEspera).join("") : modo==="sin_leer" ? mesas.map(pintarSinLeer).join("") : modo==="una_denuncia" ? mesas.map(pintarUnaDenuncia).join("") : mesas.map(pintarMesa).join("");
   document.querySelectorAll("img[data-foto]").forEach(async im=>{ try{ const r=await fetch(`/admin/api/foto/${im.dataset.foto}.jpg`,{headers:{authorization:"Bearer "+TOK}}); if(!r.ok) return;
@@ -223,6 +224,7 @@ function pintar(mesas, modo){
   document.querySelectorAll("button[data-leerfoto]").forEach(b=>b.onclick=async()=>{ b.disabled=true; await api("leer_en_espera",{method:"POST",body:JSON.stringify({hash:b.dataset.leerfoto})}); b.textContent="Se leerá en el próximo minuto"; });
   document.querySelectorAll("button[data-leer]").forEach(b=>b.onclick=async()=>{ b.disabled=true; await api("leer_en_espera",{method:"POST",body:JSON.stringify({mesa_id:b.dataset.leer})}); b.textContent="Se leerán en el próximo minuto"; });
   document.querySelectorAll("button[data-tapar]").forEach(b=>b.onclick=()=>abrirTapar(b.dataset.tapar));
+  document.querySelectorAll("button[data-corregir]").forEach(b=>b.onclick=()=>{ const m=MESAS_PINTADAS.find(x=>x.mesa_id===b.dataset.mesa); const e=m&&m.envios.find(x=>x.hash===b.dataset.corregir); if(e) abrirCorregir(m,e); });
   document.querySelectorAll("button[data-aprobar]").forEach(b=>b.onclick=async()=>{ b.disabled=true; await api("aprobar_foto",{method:"POST",body:JSON.stringify({hash:b.dataset.aprobar})}); tras(); });
   document.querySelectorAll("button[data-reasignar]").forEach(b=>b.onclick=async()=>{ const h=b.dataset.reasignar; const dest=document.querySelector(`input[data-r="${h}"]`).value.trim().toUpperCase(); if(!dest) return;
     b.disabled=true; const r=await api("reasignar",{method:"POST",body:JSON.stringify({hash:h,mesa_destino:dest})}); if(r.error){ alertar(r.mensaje||r.error); b.disabled=false; return; } tras(); });
@@ -261,6 +263,52 @@ async function abrirTapar(hash){
     if(!rr.ok){ bt.disabled=false; bt.textContent="Guardar tapada y aprobar"; alert("No se ha podido guardar. Inténtalo de nuevo."); return; }
     fondo.remove(); await api("recalcular",{method:"POST"}); recargar(); };
   pinta();
+}
+
+// ---------- corregir a mano las cifras de un envío ----------
+// Para cuando la persona copió mal alguna casilla y en la foto se ve la cifra buena. Se abre la foto al lado de las
+// casillas, con lo que envió ya escrito. Al guardar, el envío queda validado con las cifras nuevas y el registro público
+// de decisiones anota cada casilla cambiada (valor anterior → nuevo).
+async function abrirCorregir(m,e){
+  const campos=CAMPOS(m), sig=Object.fromEntries((m.candidaturas||[]).map(c=>[c.codigo,c.siglas]));
+  const fondo=document.createElement("div"); fondo.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:9999;display:flex;align-items:center;justify-content:center;padding:12px";
+  fondo.innerHTML=`<div style="background:var(--card,#fff);color:var(--ink,#1E2A32);border-radius:12px;padding:14px;width:min(1200px,98vw);height:min(900px,96vh);display:flex;flex-direction:column;gap:10px">
+    <div class="row" style="justify-content:space-between"><b>Corregir cifras · <span class="mono">${esc(m.mesa_id)}</span></b><span class="meta">Copia de la foto las cifras que estén mal. Las casillas cambiadas se marcan en amarillo.</span></div>
+    <div style="display:grid;grid-template-columns:minmax(0,3fr) minmax(300px,2fr);gap:12px;flex:1;min-height:0">
+      <div style="min-height:0;overflow:auto;border:1px solid var(--line,#D9D3C7);border-radius:8px;background:#222"><img id="crFoto" alt="Foto del acta" style="width:100%;display:block;cursor:zoom-in"></div>
+      <div style="overflow:auto;min-height:0">
+        <table id="crTabla"><tr><th>Casilla</th><th>Enviado</th><th>Corregido</th><th>Leído por la IA</th></tr>
+        ${campos.map(([k,l])=>{ const x=val(e.cifras,k), iv=e.ia&&e.ia.es_acta!==false?val(e.ia,k):null;
+          return `<tr><td>${esc(l)}</td><td class="mono">${x??"—"}</td><td><input class="mono" data-k="${esc(k)}" data-orig="${x??""}" value="${x??""}" inputmode="numeric" size="6"></td><td class="mono meta">${iv??""}${iv!=null&&iv!==x?" ⚠":""}</td></tr>`; }).join("")}</table>
+        <div id="crCuadra" class="meta" style="margin-top:8px"></div>
+        <label class="meta" style="display:block;margin-top:8px">Nota opcional (se publica en el registro; sin nombres ni datos personales)<br><input id="crNota" maxlength="150" style="width:100%"></label>
+      </div></div>
+    <div class="row"><span id="crCambios" class="meta" style="flex:1"></span><button id="crCancelar">Cancelar</button><button class="ok" id="crGuardar" disabled>Guardar cifras corregidas y validar</button></div></div>`;
+  document.body.append(fondo);
+  const foto=fondo.querySelector("#crFoto");
+  fetch(`/admin/api/foto/${e.hash}.jpg`,{headers:{authorization:"Bearer "+TOK}}).then(r=>r.ok?r.blob():null).then(b=>{ if(b) foto.src=URL.createObjectURL(b); }).catch(()=>{});
+  // Clic en la foto: alterna entre verla entera y verla al doble de tamaño (para leer cifras pequeñas)
+  foto.onclick=()=>{ const g=foto.style.width==="200%"; foto.style.width=g?"100%":"200%"; foto.style.cursor=g?"zoom-in":"zoom-out"; };
+  const ins=[...fondo.querySelectorAll("input[data-k]")];
+  const leer=()=>{ const c={cand:{}}; for(const i of ins){ const v=i.value.trim()===""?null:Number(i.value); if(["electores","votantes","nulos","blanco"].includes(i.dataset.k)) c[i.dataset.k]=v; else c.cand[i.dataset.k]=v; } return c; };
+  const revisar=()=>{ const c=leer(); const cambios=[];
+    for(const i of ins){ i.value=i.value.replace(/\D/g,""); const cambiado=i.value!==i.dataset.orig; i.style.background=cambiado?"var(--warn-soft,#F7E7C4)":"";
+      if(cambiado){ const l=(campos.find(x=>x[0]===i.dataset.k)||[])[1]; cambios.push(`${l} ${i.dataset.orig||"—"} → ${i.value||"—"}`); } }
+    const vacias=ins.some(i=>i.value===""); const suma=Object.values(c.cand).reduce((a,x)=>a+(x||0),0)+(c.blanco||0)+(c.nulos||0);
+    const okSuma=!vacias&&c.votantes===suma, okElect=!vacias&&c.votantes<=c.electores;
+    fondo.querySelector("#crCuadra").innerHTML=vacias?"Faltan casillas por rellenar.":
+      `${okSuma?"✓":"✗"} Votantes (${c.votantes}) = candidaturas + blanco + nulos (${suma})<br>${okElect?"✓":"✗"} Votantes no superan a los electores`;
+    fondo.querySelector("#crCuadra").style.color=(okSuma&&okElect)?"":"var(--bad,#A3402E)";
+    fondo.querySelector("#crCambios").textContent=cambios.length?"Cambios: "+cambios.join(" · "):"Sin cambios todavía.";
+    fondo.querySelector("#crGuardar").disabled=!(cambios.length&&okSuma&&okElect); return cambios; };
+  ins.forEach(i=>i.addEventListener("input",revisar)); revisar();
+  fondo.querySelector("#crCancelar").onclick=()=>fondo.remove();
+  fondo.querySelector("#crGuardar").onclick=async()=>{ const cambios=revisar(); if(!cambios.length) return;
+    if(!confirm("Se guardan estas correcciones y el envío queda validado:\n\n"+cambios.join("\n")+"\n\nQuedará anotado en el registro público de decisiones.")) return;
+    const bt=fondo.querySelector("#crGuardar"); bt.disabled=true; bt.textContent="Guardando…";
+    const r=await api("corregir_cifras",{method:"POST",body:JSON.stringify({hash:e.hash,cifras:leer(),nota:fondo.querySelector("#crNota").value})});
+    if(!r.ok){ bt.disabled=false; bt.textContent="Guardar cifras corregidas y validar"; alert(r.error==="no_cuadra"?"Las cifras no cuadran.":r.error==="sin_cambios"?"No hay ningún cambio.":"No se ha podido guardar: "+(r.error||"")); return; }
+    fondo.remove(); await api("recalcular",{method:"POST"}); recargar(); };
 }
 
 $("btnVaciar").onclick=async()=>{ if(prompt("Esto borra TODOS los envíos, fotos y resultados. Solo funciona en modo pruebas. Escribe VACIAR para confirmar:")!=="VACIAR") return;

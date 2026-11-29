@@ -912,6 +912,45 @@ async function admin(req, env, url) {
     ]);
     return json({ ok: true });
   }
+  if (p === "corregir_cifras" && req.method === "POST") {
+    // Corrige a mano las cifras de un envío cuando la persona copió mal alguna casilla y la foto deja ver la cifra buena.
+    // El envío queda con las cifras corregidas y validado. Las cifras originales no se pierden: el registro público de
+    // decisiones guarda cada casilla cambiada con su valor anterior y el nuevo, así que cualquiera puede ver qué se cambió.
+    const b = await req.json().catch(() => ({}));
+    if (!/^[a-f0-9]{64}$/.test(b.hash || "") || !b.cifras || typeof b.cifras !== "object") return json({ error: "parametros" }, 400);
+    const e = await env.DB.prepare("SELECT e.mesa_id, e.prov, e.cifras, e.flags, e.ia, m.censo FROM envios e LEFT JOIN mesas m ON m.id = e.mesa_id WHERE e.hash = ?").bind(b.hash).first();
+    if (!e) return json({ error: "no_encontrado" }, 404);
+    const cands = (await env.DB.prepare("SELECT codigo, siglas FROM candidaturas WHERE prov = ? ORDER BY orden").bind(e.prov).all()).results;
+    const cods = cands.map(c => c.codigo);
+    // Solo se aceptan números enteros y las casillas de siempre (las candidaturas de la provincia, en su orden)
+    const n = (v) => (v === "" || v == null) ? null : Number(v);
+    const nuevas = { electores: n(b.cifras.electores), votantes: n(b.cifras.votantes), nulos: n(b.cifras.nulos), blanco: n(b.cifras.blanco), cand: {} };
+    for (const k of cods) nuevas.cand[k] = n((b.cifras.cand || {})[k]);
+    const v = validarCifras(nuevas, cods, e.censo);
+    if (!v.ok) return json({ error: "no_cuadra", detalle: v.errores }, 400);
+    // Lista de cambios para el registro: «Votantes 412 → 414; PP 120 → 122»
+    const antes = JSON.parse(e.cifras); const cambios = [];
+    for (const [k, l] of [["electores", "Electores"], ["votantes", "Votantes"], ["nulos", "Nulos"], ["blanco", "En blanco"]])
+      if (antes[k] !== nuevas[k]) cambios.push(`${l} ${antes[k] ?? "—"} → ${nuevas[k]}`);
+    for (const c of cands) { const a = (antes.cand || {})[c.codigo]; if (a !== nuevas.cand[c.codigo]) cambios.push(`${c.siglas} ${a ?? "—"} → ${nuevas.cand[c.codigo]}`); }
+    if (!cambios.length) return json({ error: "sin_cambios" }, 400);
+    const nota = String(b.nota || "").trim().slice(0, 150);
+    const motivo = `Cifras corregidas a mano según la foto: ${cambios.join("; ")}${nota ? ". " + nota : ""}`;
+    // Los avisos que dependen de las cifras se recalculan con las nuevas; se añade la marca de cifras corregidas
+    let ia = null; try { ia = e.ia ? JSON.parse(e.ia) : null; } catch {}
+    const flags = JSON.parse(e.flags || "[]").filter(f => f !== AVISO_CIFRAS_IA && f !== "censo_distinto");
+    if (ia && ia.es_acta !== false && cifrasDistintasIA(ia, nuevas) >= 2) flags.push(AVISO_CIFRAS_IA);
+    if (v.avisos.includes("censo_distinto")) flags.push("censo_distinto");
+    if (!flags.includes("cifras_corregidas")) flags.push("cifras_corregidas");
+    const t = ahora();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE envios SET cifras = ?, firma = ?, cuadra = 1, errores = '[]', flags = ?, estado = 'valida', motivo = ? WHERE hash = ?")
+        .bind(JSON.stringify(nuevas), firmaCifras(nuevas, cods), JSON.stringify(flags), "Revisada a mano", b.hash),
+      env.DB.prepare("INSERT INTO decisiones (ts, hash, mesa_id, decision, motivo) VALUES (?,?,?,?,?)").bind(t, b.hash, e.mesa_id, "cifras_corregidas", motivo),
+      env.DB.prepare("INSERT INTO pendientes (mesa_id, prov, ts) VALUES (?,?,?) ON CONFLICT(mesa_id) DO UPDATE SET ts = excluded.ts").bind(e.mesa_id, e.prov, t),
+    ]);
+    return json({ ok: true, cambios });
+  }
   if (p === "acciones" && req.method === "GET") {
     // Registro de decisiones tomadas en el panel (las más recientes primero), de todas las mesas o de una sola
     const mesa = url.searchParams.get("mesa"); const lim = Math.min(500, Number(url.searchParams.get("limit")) || 100);

@@ -520,4 +520,20 @@ if __name__ == "__main__":
     check("galería " + ("activada: el envío lleva la marca «galeria»" if gal else "desactivada: la marca se ignora"), sum("galeria" in f for f in fl) == (1 if gal else 0), fl)
     s, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == mg)
     check("una foto de la galería cuenta para verificar la mesa", mm["estado"] == "verificada", mm["estado"])
+    # ---- Corregir cifras a mano: la foto está bien, pero se copiaron mal dos candidaturas
+    mcor = [m[0] for m in json.load(open("public/data/mesas/12.json"))["mesas"] if not m[0].startswith("12-002-")][200]
+    s, r = post_envio(cifras_ain(PP=29, PSOE=21), variante=960, ip="10.96.0.1", mesa=mcor); hcor = r["hash"]; cron()
+    s, r = get("/admin/api/corregir_cifras", admin=True, method="POST", body={"hash": hcor, "cifras": cifras_ain(PP=30, PSOE=21)})
+    check("corregir cifras: si no cuadran, no se guardan", s == 400 and r.get("error") == "no_cuadra", (s, r))
+    s, r = get("/admin/api/corregir_cifras", admin=True, method="POST", body={"hash": hcor, "cifras": cifras_ain(PP=29, PSOE=21)})
+    check("corregir cifras: sin cambios, no se guarda nada", s == 400 and r.get("error") == "sin_cambios", (s, r))
+    s, r = get("/admin/api/corregir_cifras", admin=True, method="POST", body={"hash": hcor, "cifras": cifras_ain(), "nota": "Prueba"}); cron(); cron()
+    check("corregir cifras: se guardan las dos casillas cambiadas", s == 200 and r.get("cambios") == ["PSOE 21 → 31", "PP 29 → 19"], (s, r))
+    s, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == mcor)
+    check("la mesa queda validada con las cifras corregidas", mm["estado"] == "validada" and mm["cifras"]["cand"][cands["PP"]] == 19 and mm["cifras"]["cand"][cands["PSOE"]] == 31, (mm["estado"], mm["cifras"]))
+    fcor = next(f for f in mm["fotos"] if f["h"] == hcor)
+    check("la foto pública lleva la marca de cifras corregidas", "cifras_corregidas" in fcor["f"] and fcor["c"]["cand"][cands["PP"]] == 19 and fcor["est"] == "valida", fcor)
+    s, d = get("/api/public/decisiones.json"); dc = d["decisiones"][0]
+    check("el registro público anota el valor anterior y el nuevo", dc["decision"] == "cifras_corregidas" and dc["mesa_id"] == mcor and "PP 29 → 19" in dc["motivo"] and "PSOE 21 → 31" in dc["motivo"] and dc["motivo"].endswith("Prueba"), dc)
+    check("y el registro sigue cuadrando", vr.comprobar(d) == [], vr.comprobar(d)[:3])
     print("\nRESULTADO:", "todo correcto" if ok else "HAY FALLOS")
