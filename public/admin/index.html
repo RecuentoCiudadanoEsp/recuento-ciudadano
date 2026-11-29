@@ -55,7 +55,8 @@ td.ia{color:var(--muted)} td.iadif{background:var(--bad-soft); color:var(--bad);
   <div id="app" style="display:none">
     <div class="card row">
       <label for="fEstado">Cola</label>
-      <select id="fEstado"><option value="conflicto,revision">Mesas por revisar (conflictos y avisos)</option><option value="fotos">Fotos sospechosas</option><option value="una_denuncia">Fotos con alguna denuncia (aún visibles)</option><option value="sin_leer">Fotos aún sin leer por la IA (mesas verificadas)</option><option value="otra_version">Verificadas con otra versión de 1 fuente (siguen verificadas)</option><option value="cifras_ia">Verificadas en las que la IA lee otras cifras (sin prioridad)</option><option value="espera">Fotos en espera (mesas ya verificadas, sin prioridad)</option><option value="nuevas">Mesas nuevas por confirmar</option><option value="pendiente">Pendientes (1 fuente)</option><option value="verificada,validada">Verificadas</option><option value="acciones">Últimas acciones (registro de decisiones)</option></select>
+      <select id="fEstado"><option value="conflicto,revision">Mesas por revisar (conflictos y avisos)</option><option value="fotos">Fotos sospechosas</option><option value="una_denuncia">Fotos con alguna denuncia (aún visibles)</option><option value="sin_leer">Fotos aún sin leer por la IA (mesas verificadas)</option><option value="otra_version">Verificadas con otra versión de 1 fuente (siguen verificadas)</option><option value="cifras_ia">Verificadas en las que la IA lee otras cifras (sin prioridad)</option><option value="sin_publicar">Cifras validadas con la foto sin publicar</option><option value="invalidadas">Fotos invalidadas o retiradas (por motivo)</option><option value="espera">Fotos en espera (mesas ya verificadas, sin prioridad)</option><option value="nuevas">Mesas nuevas por confirmar</option><option value="pendiente">Pendientes (1 fuente)</option><option value="verificada,validada">Verificadas</option><option value="acciones">Últimas acciones (registro de decisiones)</option></select>
+      <select id="fMotivo" style="display:none" title="Filtrar por motivo"><option value="">Todos los motivos</option></select>
       <label for="fProv">Provincia</label><input id="fProv" size="3" placeholder="28">
       <button id="btnCargar">Cargar</button>
       <label for="fMesa">Mesa</label><input id="fMesa" size="18" placeholder="28-079-01-001-A"><button id="btnMesa">Abrir mesa</button>
@@ -88,7 +89,8 @@ let VISTA={modo:"cola"};
 async function cargar(){ VISTA={modo:"cola"}; const modo=$("fEstado").value;
   if(modo==="acciones"){ pintarAcciones((await api("acciones?limit=200")).acciones); stats(); return; }
   const q=new URLSearchParams({estado:modo}); if($("fProv").value) q.set("prov",$("fProv").value.padStart(2,"0"));
-  const mesas=(await api("cola?"+q)).mesas; VISTA={modo:"cola",q:q.toString(),ids:new Set(mesas.map(m=>m.mesa_id))}; pintar(mesas, modo); stats(); }
+  $("fMotivo").style.display=modo==="invalidadas"?"":"none"; if(modo==="invalidadas"&&$("fMotivo").value) q.set("motivo",$("fMotivo").value);
+  const resp=await api("cola?"+q), mesas=resp.mesas; if(resp.motivos) rellenarMotivos(resp.motivos); VISTA={modo:"cola",q:q.toString(),ids:new Set(mesas.map(m=>m.mesa_id))}; pintar(mesas, modo); stats(); }
 async function abrirMesa(id){ id=(typeof id==="string"?id:$("fMesa").value).trim().toUpperCase(); if(!id) return; $("fMesa").value=id;
   const r=await api("mesa?id="+encodeURIComponent(id)); if(r.error){ $("cola").innerHTML=`<div class="card meta">No existe la mesa ${esc(id)}.</div>`; return; }
   VISTA={modo:"mesa",id}; pintar(r.mesas,"mesa"); historial(id); stats(); window.scrollTo(0,0); }
@@ -120,7 +122,7 @@ async function historial(id){ const acc=(await api("acciones?mesa="+encodeURICom
   c.querySelector("button[data-reabrir]").onclick=async ev=>{ if(!confirm("¿Volver a dejar pendientes todas las fotos de esta mesa?")) return; ev.target.disabled=true;
     await api("reabrir_mesa",{method:"POST",body:JSON.stringify({mesa_id:id})}); await api("recalcular",{method:"POST"}); abrirMesa(id); }; }
 function enlazarAbrir(){ document.querySelectorAll("[data-abrir]").forEach(a=>a.onclick=ev=>{ ev.preventDefault(); abrirMesa(a.dataset.abrir); }); }
-$("btnCargar").onclick=cargar; $("fEstado").onchange=cargar; $("btnMesa").onclick=abrirMesa; $("fMesa").addEventListener("keydown",e=>{ if(e.key==="Enter") abrirMesa(); }); $("btnRecalc").onclick=async()=>{ $("btnRecalc").disabled=true; await api("recalcular",{method:"POST"}); $("btnRecalc").disabled=false; recargar(); };
+$("btnCargar").onclick=cargar; $("fEstado").onchange=cargar; $("fMotivo").onchange=cargar; $("btnMesa").onclick=abrirMesa; $("fMesa").addEventListener("keydown",e=>{ if(e.key==="Enter") abrirMesa(); }); $("btnRecalc").onclick=async()=>{ $("btnRecalc").disabled=true; await api("recalcular",{method:"POST"}); $("btnRecalc").disabled=false; recargar(); };
 // ---------- utilidades de comparación ----------
 const CAMPOS=m=>{ const c=m.candidaturas||[]; return [["electores","Electores"],["votantes","Votantes"],["nulos","Nulos"],["blanco","Blanco"],...c.map(x=>[x.codigo,x.siglas])]; };
 const val=(c,k)=>c==null?null:(k in c?c[k]:(c.cand?c.cand[k]:null));
@@ -200,6 +202,32 @@ function pintarUnaDenuncia(m){
     <p class="meta">Alguien ha denunciado esta foto. Si es el acta de esta mesa y no se ven nombres, <b>Aprobar</b> la deja publicada y ya no se ocultará por denuncias. <b>Retirar</b> la quita de la web y de las cuentas.</p>
     <div class="row"><button data-tapar="${e.hash}">Tapar nombres y aprobar</button><button class="ok" data-aprobar="${e.hash}">Aprobar foto</button>${selMotivo(e.hash)}<button class="bad" data-h="${e.hash}" data-d="invalida">Retirar</button></div></div></div></div>`).join(""); }
 
+// ---------- cifras validadas con la foto sin publicar ----------
+// Al validar las cifras de una foto, la imagen solo se publica si la lectura automática la ha leído sin marcarla o si se
+// aprueba aquí. Sin esta cola se quedaban fuera de todos los listados (por ejemplo, mesas con una sola foto).
+const porQueNoPublica=e=>{ const r=[]; if(SIN_LEER.includes(e.ia_estado)||e.ia_estado==="en_espera") r.push("la IA aún no la ha leído");
+  if(e.denuncias) r.push(`${e.denuncias} denuncia(s)`); r.push(...avisosEnvio(e)); return r; };
+function pintarSinPublicar(m){
+  return m.envios.filter(e=>e.estado==="valida"&&!e.publica&&!e.flags.includes("foto_aprobada")).map(e=>
+    `<div class="card"><div class="row" style="align-items:flex-start; gap:16px"><div style="flex:0 0 300px">${img(e.hash,380)}</div>
+    <div style="flex:1; min-width:260px"><h2 class="mono"><a href="#" data-abrir="${m.mesa_id}">${m.mesa_id}</a></h2><div class="meta">${m.municipio||""} · mesa ${m.estado||""} · ${new Date(e.ts).toLocaleString("es-ES")}</div>
+    <p>Cifras validadas. La foto no se publica todavía${porQueNoPublica(e).length?": "+esc(porQueNoPublica(e).join(" · ")):"."}</p>
+    <p class="meta">Si es el acta de esta mesa y no se ven nombres ni firmas, <b>Aprobar foto</b> la publica (si se ve alguno, <b>Tapar nombres y aprobar</b>). <b>Retirar</b> la quita de la web y de las cuentas.</p>
+    <div class="row"><button data-tapar="${e.hash}">Tapar nombres y aprobar</button><button class="ok" data-aprobar="${e.hash}">Aprobar foto</button>${selMotivo(e.hash)}<button class="bad" data-h="${e.hash}" data-d="invalida">Retirar</button></div></div></div></div>`).join(""); }
+
+// ---------- fotos invalidadas o retiradas, con filtro por motivo ----------
+function rellenarMotivos(ms){ const sel=$("fMotivo"), actual=sel.value, total=ms.reduce((a,x)=>a+x.n,0);
+  sel.innerHTML=`<option value="">Todos los motivos (${total})</option>`+ms.map(x=>`<option value="${esc(x.motivo)}">${esc(x.motivo)} (${x.n})</option>`).join("");
+  if(actual&&!ms.some(x=>x.motivo===actual)) sel.insertAdjacentHTML("beforeend",`<option value="${esc(actual)}">${esc(actual)} (0)</option>`); sel.value=actual; }
+function pintarInvalidadas(m){ const filtro=$("fMotivo").value;
+  const coincide=e=>!filtro||(filtro==="Otro"?String(e.motivo||"").startsWith("Otro:"):(e.motivo||"(sin motivo)")===filtro);
+  return m.envios.filter(e=>e.estado==="invalida"&&coincide(e)).map(e=>
+    `<div class="card"><div class="row" style="align-items:flex-start; gap:16px"><div style="flex:0 0 260px">${img(e.hash,320)}</div>
+    <div style="flex:1; min-width:260px"><h2 class="mono"><a href="#" data-abrir="${m.mesa_id}">${m.mesa_id}</a></h2><div class="meta">${m.municipio||""} · mesa ${m.estado||"sin envíos válidos"} · enviada ${new Date(e.ts).toLocaleString("es-ES")}</div>
+    <p><span class="pill p-invalida">Motivo: ${esc(e.motivo||"sin motivo")}</span></p>${avisosEnvio(e).length?`<div class="flag">${esc(avisosEnvio(e).join(" · "))}</div>`:""}
+    <p class="meta">Para cambiar el motivo, elige otro y pulsa <b>Cambiar motivo</b> (queda anotado en el registro). <b>Deshacer</b> la deja pendiente, como si no se hubiera revisado.</p>
+    <div class="row">${selMotivo(e.hash)}<button class="bad" data-h="${e.hash}" data-d="invalida">Cambiar motivo</button><button data-h="${e.hash}" data-d="pendiente">Deshacer</button><button class="ok" data-h="${e.hash}" data-d="valida">Validar cifras</button><button data-corregir="${e.hash}" data-mesa="${m.mesa_id}">Corregir cifras</button></div></div></div></div>`).join(""); }
+
 // ---------- fotos en espera: mesas ya verificadas, revisión manual sin prisa ----------
 function pintarEspera(m){ const campos=CAMPOS(m);
   return m.envios.filter(e=>e.ia_estado==="en_espera"&&e.estado==="pendiente"&&!e.flags.includes("foto_aprobada")).map(e=>{
@@ -213,7 +241,7 @@ function pintarEspera(m){ const campos=CAMPOS(m);
 let MESAS_PINTADAS=[];
 function pintar(mesas, modo){ MESAS_PINTADAS=mesas;
   if(!mesas.length){ $("cola").innerHTML='<div class="card meta">No hay nada en esta cola.</div>'; return; }
-  $("cola").innerHTML = modo==="fotos" ? mesas.map(pintarFotos).join("") : modo==="espera" ? mesas.map(pintarEspera).join("") : modo==="sin_leer" ? mesas.map(pintarSinLeer).join("") : modo==="una_denuncia" ? mesas.map(pintarUnaDenuncia).join("") : mesas.map(pintarMesa).join("");
+  $("cola").innerHTML = modo==="fotos" ? mesas.map(pintarFotos).join("") : modo==="espera" ? mesas.map(pintarEspera).join("") : modo==="sin_leer" ? mesas.map(pintarSinLeer).join("") : modo==="una_denuncia" ? mesas.map(pintarUnaDenuncia).join("") : modo==="sin_publicar" ? mesas.map(pintarSinPublicar).join("") : modo==="invalidadas" ? mesas.map(pintarInvalidadas).join("") : mesas.map(pintarMesa).join("");
   document.querySelectorAll("img[data-foto]").forEach(async im=>{ try{ const r=await fetch(`/admin/api/foto/${im.dataset.foto}.jpg`,{headers:{authorization:"Bearer "+TOK}}); if(!r.ok) return;
     im.src=URL.createObjectURL(await r.blob()); im.onclick=()=>window.open(im.src,"_blank"); }catch(e){} });
   document.querySelectorAll("datalist[data-prov]").forEach(async d=>{ try{ const r=await api(`mesas_municipio?prov=${d.dataset.prov}&muni=${d.dataset.muni}`); d.innerHTML=r.mesas.map(x=>`<option value="${x.id}">censo ${x.censo??"—"}</option>`).join(""); }catch(e){} });

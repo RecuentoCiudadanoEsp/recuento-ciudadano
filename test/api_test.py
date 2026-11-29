@@ -536,4 +536,26 @@ if __name__ == "__main__":
     s, d = get("/api/public/decisiones.json"); dc = d["decisiones"][0]
     check("el registro público anota el valor anterior y el nuevo", dc["decision"] == "cifras_corregidas" and dc["mesa_id"] == mcor and "PP 29 → 19" in dc["motivo"] and "PSOE 21 → 31" in dc["motivo"] and dc["motivo"].endswith("Prueba"), dc)
     check("y el registro sigue cuadrando", vr.comprobar(d) == [], vr.comprobar(d)[:3])
+    # ---- Cifras validadas con la foto sin publicar: tienen su propia cola, y al aprobar la foto salen de ella
+    msp = [m[0] for m in json.load(open("public/data/mesas/12.json"))["mesas"] if not m[0].startswith("12-002-")][220]
+    s, r = post_envio(cifras_ain(), variante=980, ip="10.98.0.1", mesa=msp, sin_tapar=True); hsp = r["hash"]; cron()
+    get("/admin/api/decision", admin=True, method="POST", body={"hash": hsp, "decision": "valida", "motivo": "Revisada a mano"}); cron(); cron()
+    s, q = get("/admin/api/cola?estado=sin_publicar", admin=True)
+    check("cifras validadas con la foto sin publicar: aparece en su cola", any(x["mesa_id"] == msp for x in q["mesas"]), [x["mesa_id"] for x in q["mesas"]])
+    s, q = get("/admin/api/cola?estado=fotos", admin=True)
+    check("(y no sale en «Fotos sospechosas», por eso hacía falta)", not any(x["mesa_id"] == msp for x in q["mesas"]))
+    get("/admin/api/aprobar_foto", admin=True, method="POST", body={"hash": hsp}); cron(); cron()
+    s, q = get("/admin/api/cola?estado=sin_publicar", admin=True); s2, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == msp)
+    check("al aprobar la foto se publica y sale de la cola", not any(x["mesa_id"] == msp for x in q["mesas"]) and mm["fotos"][0]["pub"] == 1, mm["fotos"][0])
+    # ---- Fotos invalidadas: listado con filtro por motivo, y se puede cambiar el motivo
+    s, r = post_envio(cifras_ain(), variante=990, ip="10.99.0.1", mesa=msp); hsen = r["hash"]; cron()
+    get("/admin/api/decision", admin=True, method="POST", body={"hash": hsen, "decision": "invalida", "motivo": "No es un acta"})
+    s, q = get("/admin/api/cola?estado=invalidadas&motivo=" + urllib.parse.quote("No es un acta"), admin=True)
+    check("invalidadas: filtro por motivo", any(e["hash"] == hsen for x in q["mesas"] for e in x["envios"]) and any(m["motivo"] == "No es un acta" for m in q["motivos"]), q["motivos"])
+    get("/admin/api/decision", admin=True, method="POST", body={"hash": hsen, "decision": "invalida", "motivo": "Es un acta del Senado"})
+    s, q = get("/admin/api/cola?estado=invalidadas&motivo=" + urllib.parse.quote("Es un acta del Senado"), admin=True)
+    s2, q2 = get("/admin/api/cola?estado=invalidadas", admin=True)
+    check("invalidadas: cambiar el motivo a «Es un acta del Senado»", any(e["hash"] == hsen and e["motivo"] == "Es un acta del Senado" for x in q["mesas"] for e in x["envios"]) and len(q2["mesas"]) >= len(q["mesas"]), q["motivos"])
+    s, r = get("/admin/api/acciones?mesa=" + msp, admin=True)
+    check("y el cambio de motivo queda en el registro", r["acciones"][0]["motivo"] == "Es un acta del Senado" and r["acciones"][1]["motivo"] == "No es un acta", r["acciones"][:2])
     print("\nRESULTADO:", "todo correcto" if ok else "HAY FALLOS")
