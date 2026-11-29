@@ -55,7 +55,7 @@ td.ia{color:var(--muted)} td.iadif{background:var(--bad-soft); color:var(--bad);
   <div id="app" style="display:none">
     <div class="card row">
       <label for="fEstado">Cola</label>
-      <select id="fEstado"><option value="conflicto,revision">Mesas por revisar (conflictos y avisos)</option><option value="fotos">Fotos sospechosas</option><option value="una_denuncia">Fotos con alguna denuncia (aún visibles)</option><option value="sin_leer">Fotos aún sin leer por la IA (mesas verificadas)</option><option value="espera">Fotos en espera (mesas ya verificadas, sin prioridad)</option><option value="nuevas">Mesas nuevas por confirmar</option><option value="pendiente">Pendientes (1 fuente)</option><option value="verificada,validada">Verificadas</option><option value="acciones">Últimas acciones (registro de decisiones)</option></select>
+      <select id="fEstado"><option value="conflicto,revision">Mesas por revisar (conflictos y avisos)</option><option value="fotos">Fotos sospechosas</option><option value="una_denuncia">Fotos con alguna denuncia (aún visibles)</option><option value="sin_leer">Fotos aún sin leer por la IA (mesas verificadas)</option><option value="otra_version">Verificadas con otra versión de 1 fuente (siguen verificadas)</option><option value="cifras_ia">Verificadas en las que la IA lee otras cifras (sin prioridad)</option><option value="espera">Fotos en espera (mesas ya verificadas, sin prioridad)</option><option value="nuevas">Mesas nuevas por confirmar</option><option value="pendiente">Pendientes (1 fuente)</option><option value="verificada,validada">Verificadas</option><option value="acciones">Últimas acciones (registro de decisiones)</option></select>
       <label for="fProv">Provincia</label><input id="fProv" size="3" placeholder="28">
       <button id="btnCargar">Cargar</button>
       <label for="fMesa">Mesa</label><input id="fMesa" size="18" placeholder="28-079-01-001-A"><button id="btnMesa">Abrir mesa</button>
@@ -76,7 +76,7 @@ const $=id=>document.getElementById(id); let TOK=sessionStorage.getItem("rc-admi
 // Motivos para retirar una foto. El elegido se publica en el registro de decisiones, así que es obligatorio elegir uno.
 const MOTIVOS=["No es un acta","No corresponde a esa mesa","Ilegible","Cifras mal copiadas respecto a la foto","Duplicada","Posible manipulación","Contenido inapropiado","Muestra datos personales","Otro"];
 const selMotivo=h=>`<select data-m="${h}"><option value="">Motivo para retirar…</option>${MOTIVOS.map(x=>`<option>${x}</option>`).join("")}</select>`;
-const FLAGS={nombres_sin_tapar:"La zona de nombres no está tapada",no_parece_acta:"No parece un acta (colores, piel o mucho fondo)",ia_no_acta:"La lectura automática dice que no es un acta",ia_inapropiada:"La lectura automática la marca como inapropiada",foto_aprobada:"Foto revisada y aprobada",red_muchas_mesas:"Red (IP) que ha enviado muchas mesas en una hora",mesa_nueva:"Mesa no incluida en la lista: confirmar o reasignar",foto_reutilizada:"Foto repetida en otra mesa",foto_antes_apertura:"Foto anterior al cierre",muchas_mesas:"Muchas mesas desde el mismo dispositivo",lejos:"Lejos del colegio",censo_distinto:"Electores distintos al censo"};
+const FLAGS={nombres_sin_tapar:"La zona de nombres no está tapada",no_parece_acta:"No parece un acta (colores, piel o mucho fondo)",ia_no_acta:"La lectura automática dice que no es un acta",ia_inapropiada:"La lectura automática la marca como inapropiada",foto_aprobada:"Foto revisada y aprobada",red_muchas_mesas:"Red (IP) que ha enviado muchas mesas en una hora",mesa_nueva:"Mesa no incluida en la lista: confirmar o reasignar",foto_reutilizada:"Foto repetida en otra mesa",foto_antes_apertura:"Foto anterior al cierre",muchas_mesas:"Muchas mesas desde el mismo dispositivo",lejos:"Lejos del colegio",censo_distinto:"Electores distintos al censo",ia_cifras_distintas:"La lectura automática ve con seguridad otras cifras en la foto (solo aviso)"};
 async function api(path,opts={}){ const r=await fetch("/admin/api/"+path,{...opts,headers:{...(opts.headers||{}),authorization:"Bearer "+TOK,"content-type":"application/json"}});
   if(r.status===403){ $("app").style.display="none"; $("login").style.display="flex"; $("loginInfo").textContent="Acceso bloqueado: falta configurar Cloudflare Access o no has entrado con tu correo."; throw new Error("403"); }
   if(r.status===401){ $("app").style.display="none"; $("login").style.display="flex"; $("loginInfo").textContent="Contraseña incorrecta."; throw new Error("401"); } return r.json(); }
@@ -87,10 +87,22 @@ async function stats(){ const s=await api("estadisticas"); $("stats").textConten
 let VISTA={modo:"cola"};
 async function cargar(){ VISTA={modo:"cola"}; const modo=$("fEstado").value;
   if(modo==="acciones"){ pintarAcciones((await api("acciones?limit=200")).acciones); stats(); return; }
-  const q=new URLSearchParams({estado:modo}); if($("fProv").value) q.set("prov",$("fProv").value.padStart(2,"0")); pintar((await api("cola?"+q)).mesas, modo); stats(); }
+  const q=new URLSearchParams({estado:modo}); if($("fProv").value) q.set("prov",$("fProv").value.padStart(2,"0"));
+  const mesas=(await api("cola?"+q)).mesas; VISTA={modo:"cola",q:q.toString(),ids:new Set(mesas.map(m=>m.mesa_id))}; pintar(mesas, modo); stats(); }
 async function abrirMesa(id){ id=(typeof id==="string"?id:$("fMesa").value).trim().toUpperCase(); if(!id) return; $("fMesa").value=id;
   const r=await api("mesa?id="+encodeURIComponent(id)); if(r.error){ $("cola").innerHTML=`<div class="card meta">No existe la mesa ${esc(id)}.</div>`; return; }
   VISTA={modo:"mesa",id}; pintar(r.mesas,"mesa"); historial(id); stats(); window.scrollTo(0,0); }
+// Cada 30 segundos se actualizan las cifras de arriba y se mira si han entrado mesas nuevas en la cola que se está viendo.
+// La lista no cambia sola, para que nada se mueva mientras se revisa: aparece un aviso con un botón para actualizarla.
+setInterval(async()=>{ if($("app").style.display==="none"||document.visibilityState!=="visible") return;
+  try{ await stats(); if(VISTA.modo!=="cola"||!VISTA.ids) return; const q=VISTA.q;
+    const mesas=(await api("cola?"+q)).mesas; if(VISTA.modo!=="cola"||VISTA.q!==q) return;
+    const n=mesas.filter(m=>!VISTA.ids.has(m.mesa_id)).length; let av=$("avisoNuevas");
+    if(!n){ if(av) av.remove(); return; }
+    if(!av){ av=document.createElement("div"); av.id="avisoNuevas"; av.className="card"; av.style.cssText="position:sticky;top:0;z-index:5;display:flex;gap:10px;align-items:center;flex-wrap:wrap";
+      $("cola").prepend(av); }
+    av.innerHTML=`<b>Hay ${n} ${n===1?"mesa nueva":"mesas nuevas"} en esta cola.</b><button class="ok">Actualizar</button>`; av.querySelector("button").onclick=cargar;
+  }catch(e){} },30000);
 const recargar=()=>VISTA.modo==="mesa"?abrirMesa(VISTA.id):cargar();
 const esc=t=>String(t??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
 // ---------- registro de decisiones ----------
@@ -178,8 +190,6 @@ function pintarSinLeer(m){ const campos=CAMPOS(m);
     <p>${igual?"Sus cifras coinciden con las de la mesa.":"<b>Sus cifras no coinciden con las de la mesa.</b>"}</p>${avisosEnvio(e).length?`<div class="flag">${avisosEnvio(e).join(" · ")}</div>`:""}
     <p class="meta">La lectura automática aún no ha revisado esta foto. Si es el acta de esta mesa, no se ven nombres y no hay nada inapropiado, <b>Aprobar</b> la publica. <b>Retirar</b> la quita. Si no haces nada, se publicará sola cuando la IA la lea y la dé por buena.</p>
     <div class="row"><button data-tapar="${e.hash}">Tapar nombres y aprobar</button><button class="ok" data-aprobar="${e.hash}">Aprobar foto</button>${selMotivo(e.hash)}<button class="bad" data-h="${e.hash}" data-d="invalida">Retirar</button></div></div></div></div>`; }).join(""); }
-// La cola «Fotos aún sin leer» se actualiza sola cada 30 segundos (sin moverte si estás tapando una foto)
-setInterval(()=>{ if(VISTA.modo==="cola"&&$("fEstado").value==="sin_leer"&&$("app").style.display!=="none"&&document.visibilityState==="visible"&&!document.getElementById("cvTapar")) cargar(); },30000);
 
 // ---------- fotos con alguna denuncia: aún se ven en la web; revisarlas antes de que se oculten solas ----------
 function pintarUnaDenuncia(m){
@@ -189,7 +199,6 @@ function pintarUnaDenuncia(m){
     ${avisosEnvio(e).length?`<div class="flag">${avisosEnvio(e).join(" · ")}</div>`:""}
     <p class="meta">Alguien ha denunciado esta foto. Si es el acta de esta mesa y no se ven nombres, <b>Aprobar</b> la deja publicada y ya no se ocultará por denuncias. <b>Retirar</b> la quita de la web y de las cuentas.</p>
     <div class="row"><button data-tapar="${e.hash}">Tapar nombres y aprobar</button><button class="ok" data-aprobar="${e.hash}">Aprobar foto</button>${selMotivo(e.hash)}<button class="bad" data-h="${e.hash}" data-d="invalida">Retirar</button></div></div></div></div>`).join(""); }
-setInterval(()=>{ if(VISTA.modo==="cola"&&$("fEstado").value==="una_denuncia"&&$("app").style.display!=="none"&&document.visibilityState==="visible"&&!document.getElementById("cvTapar")) cargar(); },30000);
 
 // ---------- fotos en espera: mesas ya verificadas, revisión manual sin prisa ----------
 function pintarEspera(m){ const campos=CAMPOS(m);

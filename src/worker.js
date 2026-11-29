@@ -2,7 +2,7 @@
 // Atiende: /api/* (envíos, fotos, JSON públicos, configuración) y /admin/api/* (panel de validación).
 // Cada minuto (cron) recalcula el consenso de las mesas con envíos nuevos y regenera los JSON públicos en R2.
 
-import { analizarJPEG, avisosImagen } from "./imagen.js";
+import { analizarJPEG, avisosImagen, tamanoAceptable } from "./imagen.js";
 const JSONH = { "content-type": "application/json; charset=utf-8" };
 // Avisos que impiden que un envío cuente para verificar la mesa (va a revisión).
 // Una foto con nombres sin tapar tampoco cuenta hasta que la tapes en el panel («Tapar nombres»).
@@ -158,41 +158,61 @@ async function recibirEnvio(req, env) {
 
   const mesaId = String(d.mesa_id || "").toUpperCase();
   let mesa = await env.DB.prepare("SELECT id, prov, censo, lat, lon, nueva FROM mesas WHERE id = ?").bind(mesaId).first();
+  let mesaNueva = null;
   if (!mesa) {
-    // "Mi mesa no aparece": se acepta si el municipio existe en esa provincia, y queda pendiente de confirmar a mano
+    // "Mi mesa no aparece": se acepta si el municipio existe en esa provincia, y queda pendiente de confirmar a mano.
+    // La mesa no se crea hasta comprobar los límites de envíos (más abajo).
     const m = mesaId.match(RE_MESA);
     if (!d.mesa_nueva || !m) return json({ error: "mesa_desconocida" }, 400);
     const muni = await env.DB.prepare("SELECT municipio FROM mesas WHERE prov = ? AND muni = ? LIMIT 1").bind(m[1], m[2]).first();
     if (!muni) return json({ error: "mesa_desconocida" }, 400);
-    await env.DB.prepare("INSERT OR IGNORE INTO mesas (id, prov, muni, distrito, seccion, mesa, municipio, censo, nueva, de_usuario) VALUES (?,?,?,?,?,?,?,NULL,1,1)")
-      .bind(mesaId, m[1], m[2], m[3], m[4], m[5], muni.municipio).run();
+    mesaNueva = { m, municipio: muni.municipio };
     mesa = { id: mesaId, prov: m[1], censo: null, lat: null, lon: null, nueva: 1 };
   }
   const cods = (await env.DB.prepare("SELECT codigo FROM candidaturas WHERE prov = ?").bind(mesa.prov).all()).results.map(r => r.codigo);
   const val = validarCifras(d.cifras, cods, mesa.censo);
   if (val.errores.some(e => e.startsWith("falta") || e.startsWith("cand_desconocida") || e === "formato")) return json({ error: "cifras_incompletas", detalle: val.errores }, 400);
   if (!val.ok) return json({ error: "no_cuadra", detalle: val.errores, mensaje: "Las cuentas no cuadran. Revisa las cifras. Si están bien copiadas, puede que haya un error en el propio acta: coméntaselo a la presidencia de la mesa." }, 400);
+  // Antes de abrir las imágenes se mira su tamaño en la cabecera: una imagen enorme (que la web nunca manda) no se abre.
+  if (!tamanoAceptable(fotoBuf) || !tamanoAceptable(miniBuf, 1200)) return json({ error: "tamano_foto" }, 400);
+
+  const t = ahora(); const desde = t - 10 * 60 * 1000;
+  const ipHash = await huellaIP(env, ip);
+  const disp = String(d.dispositivo || "").slice(0, 64) || "sin-id";
+  // Los recuentos solo necesitan saber si se llega al límite, así que se cuenta como mucho hasta él: una conexión compartida
+  // por muchas personas (las de las operadoras móviles) no obliga a recorrer miles de envíos en cada envío nuevo.
+  // Con un límite de 1.000.000 o más (versión de pruebas) la regla está desactivada y no se cuenta nada.
+  const hasta = (k, def) => Number(env[k] || def);
+  const contar = (sql, limite, ...args) => limite >= 1_000_000 ? env.DB.prepare("SELECT 0 AS n")
+    : env.DB.prepare(`SELECT COUNT(*) AS n FROM (${sql} LIMIT ?)`).bind(...args, limite);
+  // "Mi mesa no aparece": como mucho una mesa nueva por navegador cada MINUTOS_MESA_NUEVA minutos y MAX_MESAS_NUEVAS_IP_HORA
+  // por conexión y hora. Varias fotos de la misma mesa nueva no cuentan como mesas distintas.
+  const NUEVA = '%"mesa_nueva"%';
+  const [dup, nIp, nDisp, mesasDisp, mesasRed, nuevasDisp, nuevasIp] = await env.DB.batch([
+    env.DB.prepare("SELECT 1 AS x FROM envios WHERE hash = ?").bind(hash),
+    contar("SELECT 1 FROM envios WHERE ip_hash = ? AND ts > ?", hasta("MAX_ENVIOS_IP_10MIN", 300), ipHash, desde),
+    contar("SELECT 1 FROM envios WHERE dispositivo = ? AND ts > ?", hasta("MAX_ENVIOS_DISPOSITIVO_10MIN", 10), disp, desde),
+    contar("SELECT DISTINCT mesa_id FROM envios WHERE dispositivo = ? AND ts > ?", hasta("MAX_MESAS_DISPOSITIVO_30MIN", 8), disp, t - 30 * 60 * 1000),
+    contar("SELECT DISTINCT mesa_id FROM envios WHERE ip_hash = ? AND ts > ?", hasta("MAX_MESAS_RED_HORA", 8), ipHash, t - 60 * 60 * 1000),
+    mesaNueva ? contar("SELECT DISTINCT mesa_id FROM envios WHERE dispositivo = ? AND ts > ? AND mesa_id <> ? AND flags LIKE ?", 1, disp, t - hasta("MINUTOS_MESA_NUEVA", 10) * 60000, mesa.id, NUEVA) : env.DB.prepare("SELECT 0 AS n"),
+    mesaNueva ? contar("SELECT DISTINCT mesa_id FROM envios WHERE ip_hash = ? AND ts > ? AND mesa_id <> ? AND flags LIKE ?", hasta("MAX_MESAS_NUEVAS_IP_HORA", 10), ipHash, t - 3600000, mesa.id, NUEVA) : env.DB.prepare("SELECT 0 AS n"),
+  ]);
+  if (dup.results.length) return json({ ok: true, ya_enviada: true, hash, mesa_id: mesa.id, avisos: [], foto_en_revision: false });
+  if (nIp.results[0].n >= Number(env.MAX_ENVIOS_IP_10MIN || 300) || nDisp.results[0].n >= Number(env.MAX_ENVIOS_DISPOSITIVO_10MIN || 10))
+    return json({ error: "demasiados_envios", mensaje: "Demasiados envíos seguidos. Espera unos minutos." }, 429);
+  if (mesaNueva && (nuevasDisp.results[0].n >= 1 || nuevasIp.results[0].n >= hasta("MAX_MESAS_NUEVAS_IP_HORA", 10)))
+    return json({ error: "demasiadas_mesas_nuevas", mensaje: `Solo se puede enviar una mesa que no está en la lista cada ${hasta("MINUTOS_MESA_NUEVA", 10)} minutos. Revisa si tu mesa aparece con otra letra o número, o vuelve a intentarlo dentro de un rato.` }, 429);
+  if (mesaNueva) {
+    const { m, municipio } = mesaNueva;
+    await env.DB.prepare("INSERT OR IGNORE INTO mesas (id, prov, muni, distrito, seccion, mesa, municipio, censo, nueva, de_usuario) VALUES (?,?,?,?,?,?,?,NULL,1,1)")
+      .bind(mesaId, m[1], m[2], m[3], m[4], m[5], municipio).run();
+  }
 
   // Comprobaciones de la imagen (foto grande y miniatura): zona de nombres tapada y aspecto de documento
   let zonas = []; try { zonas = JSON.parse(env.ZONAS_DIFUMINADO || "[]"); } catch {}
   const anaFoto = analizarJPEG(fotoBuf, zonas), anaMini = analizarJPEG(miniBuf, zonas);
   if (!anaFoto.ok || !anaMini.ok) return json({ error: "formato_foto" }, 400);
   const avisosFoto = [...new Set([...avisosImagen(anaFoto), ...avisosImagen(anaMini)])];
-
-  const t = ahora(); const desde = t - 10 * 60 * 1000;
-  const ipHash = await huellaIP(env, ip);
-  const disp = String(d.dispositivo || "").slice(0, 64) || "sin-id";
-  const [dup, nIp, nDisp, mesasDisp, mesasRed, reuso] = await env.DB.batch([
-    env.DB.prepare("SELECT 1 AS x FROM envios WHERE hash = ?").bind(hash),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM envios WHERE ip_hash = ? AND ts > ?").bind(ipHash, desde),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM envios WHERE dispositivo = ? AND ts > ?").bind(disp, desde),
-    env.DB.prepare("SELECT COUNT(DISTINCT mesa_id) AS n FROM envios WHERE dispositivo = ? AND ts > ?").bind(disp, t - 30 * 60 * 1000),
-    env.DB.prepare("SELECT COUNT(DISTINCT mesa_id) AS n FROM envios WHERE ip_hash = ? AND ts > ?").bind(ipHash, t - 60 * 60 * 1000),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM envios WHERE dhash = ? AND mesa_id <> ?").bind(String(d.dhash || "-"), mesa.id),
-  ]);
-  if (dup.results.length) return json({ ok: true, ya_enviada: true, hash, mesa_id: mesa.id, avisos: [], foto_en_revision: false });
-  if (nIp.results[0].n >= Number(env.MAX_ENVIOS_IP_10MIN || 300) || nDisp.results[0].n >= Number(env.MAX_ENVIOS_DISPOSITIVO_10MIN || 10))
-    return json({ error: "demasiados_envios", mensaje: "Demasiados envíos seguidos. Espera unos minutos." }, 429);
 
   const flags = [...val.avisos, ...avisosFoto];
   if (mesa.nueva) flags.push("mesa_nueva");
@@ -202,7 +222,11 @@ async function recibirEnvio(req, env) {
   // Muchas IP son compartidas (las operadoras móviles agrupan a miles de clientes): esto no bloquea ni excluye,
   // solo impide que varios "dispositivos" detrás de una misma red muy activa cuenten como fuentes independientes.
   if (mesasRed.results[0].n >= Number(env.MAX_MESAS_RED_HORA || 8)) flags.push("red_muchas_mesas");
-  if (d.dhash && reuso.results[0].n > 0) flags.push("foto_reutilizada");
+  // No se compara la huella visual (dhash) con las fotos de otras mesas. Esa huella es una miniatura de 9×8 puntos en la
+  // que las cifras no se ven: todas las actas tienen la misma maqueta, así que fotos distintas de mesas distintas salían
+  // iguales y se descartaban envíos buenos. La misma foto exacta ya se reconoce por su huella completa (arriba), y una
+  // copia en otra mesa no basta para verificarla: hacen falta dos navegadores con las mismas cifras, y la foto publicada
+  // muestra la cabecera del acta. La huella visual se sigue guardando por si hiciera falta revisar algo después.
   if (Number.isFinite(d.ts_foto) && env.MODO_PRUEBAS !== "1" && d.ts_foto < Date.parse(env.ABRE) - 5 * 60 * 1000) flags.push("foto_antes_apertura");
   let geoOk = null, geoDist = null;
   if (d.geo && Number.isFinite(d.geo.lat) && Number.isFinite(d.geo.lon) && mesa.lat != null && mesa.lon != null) {
@@ -215,7 +239,7 @@ async function recibirEnvio(req, env) {
   let ia = null, iaEstado = null;
   if (iaActiva(env)) {
     const l = await env.DB.prepare("SELECT lectura FROM lecturas WHERE hash = ?").bind(hash).first();
-    if (l) { ia = l.lectura; iaEstado = "hecha"; flags.push(...flagsLectura(JSON.parse(l.lectura))); } else iaEstado = "pendiente";
+    if (l) { ia = l.lectura; iaEstado = "hecha"; flags.push(...flagsLectura(JSON.parse(l.lectura), d.cifras)); } else iaEstado = "pendiente";
   }
   await env.FOTOS.put(`foto/${hash}.jpg`, fotoBuf, { httpMetadata: { contentType: "image/jpeg" } });
   await env.FOTOS.put(`mini/${hash}.jpg`, miniBuf, { httpMetadata: { contentType: "image/jpeg" } });
@@ -482,6 +506,18 @@ async function servirPublico(req, env, ctx, nombre) {
 }
 
 // ---------------------------------------------------------------- consenso
+// La lectura automática de la foto de un envío ve exactamente las cifras que se enviaron (votantes, nulos, blanco y todas
+// las candidaturas), y lo leído cuadra. Sirve para dar peso a una versión distinta que solo ha enviado una persona.
+// El recálculo solo necesita de la lectura automática los campos que usa iaRespalda (si es un acta, si cuadra y las cifras).
+// Se quitan en la propia base los que pesan y no hacen falta aquí (fiabilidad, modelo, uso y respuesta en bruto),
+// para que el recálculo de muchas mesas no se alargue. Si la lectura guardada no es un JSON válido, se trae tal cual.
+const IA_RECALCULO = "CASE WHEN json_valid(ia) THEN json_remove(ia, '$.fiab', '$.bruto', '$.uso', '$.modelo') ELSE ia END";
+export function iaRespalda(e) {
+  let l, c; try { l = typeof e.ia === "string" ? JSON.parse(e.ia) : e.ia; c = typeof e.cifras === "string" ? JSON.parse(e.cifras) : e.cifras; } catch { return false; }
+  if (!l || !c || !c.cand || l.es_acta === false || l.no_cuadra !== false || !l.cand) return false;
+  if (["votantes", "nulos", "blanco"].some(k => l[k] !== c[k])) return false;
+  return Object.keys(c.cand).every(k => l.cand[k] === c.cand[k]);
+}
 export function calcularConsenso(envios, umbralDenuncias = 2) {
   const visibles = envios.filter(e => e.estado !== "invalida");
   if (!envios.length) return null;
@@ -494,17 +530,31 @@ export function calcularConsenso(envios, umbralDenuncias = 2) {
     return (e.denuncias || 0) < umbralDenuncias && e.ia_estado === "hecha" && !fl.some(f => CUARENTENA.includes(f)); };
   if (validadas.length) {
     const ref = validadas[0].firma;
-    const pub = visibles.filter(e => (e.firma === ref && e.cuadra === 1 && sinDenuncia(e)) || (e.estado === "valida" && sinDenuncia(e))).map(e => e.hash);
+    // En una mesa validada a mano solo se publican las fotos validadas o aprobadas en el panel: una foto que llegue después
+    // no sale sola, aunque tenga las mismas cifras (queda en la cola «Fotos en espera» para aprobarla si se quiere).
+    const revisada = (e) => e.estado === "valida" || JSON.parse(e.flags || "[]").includes("foto_aprobada");
+    const pub = visibles.filter(e => revisada(e) && sinDenuncia(e)).map(e => e.hash);
     return { estado: "validada", cifras: validadas[0].cifras, n_indep: 0, publicas: pub };
   }
   const cuentan = visibles.filter(e => e.cuadra === 1 && !JSON.parse(e.flags || "[]").some(f => EXCLUYENTES.includes(f)));
   if (!cuentan.length) return { estado: visibles.length ? "revision" : "invalidada", cifras: null, n_indep: 0, publicas: [] };
   const grupos = new Map(); for (const e of cuentan) { if (!grupos.has(e.firma)) grupos.set(e.firma, []); grupos.get(e.firma).push(e); }
-  const orden = [...grupos.values()].sort((a, b) => b.length - a.length);
-  const g = orden[0]; const redes = new Set(g.map(e => e.ip_hash));
-  const redSospechosa = redes.size === 1 && g.some(e => JSON.parse(e.flags || "[]").includes("red_muchas_mesas"));
-  const indep = redSospechosa ? 1 : new Set(g.map(e => e.dispositivo)).size;
-  if (orden.length > 1) return { estado: "conflicto", cifras: g[0].cifras, n_indep: indep, publicas: [] };
+  // Cada versión de las cifras (grupo de envíos iguales) se mide por cuántas redes y navegadores distintos la envían, y
+  // después por cuántos envíos tiene. La versión más respaldada es la que decide el estado de la mesa.
+  const redesDe = (gr) => new Set(gr.map(e => e.ip_hash)).size, dispDe = (gr) => new Set(gr.map(e => e.dispositivo)).size;
+  const orden = [...grupos.values()].sort((a, b) => redesDe(b) - redesDe(a) || dispDe(b) - dispDe(a) || b.length - a.length);
+  const g = orden[0];
+  const redSospechosa = redesDe(g) === 1 && g.some(e => JSON.parse(e.flags || "[]").includes("red_muchas_mesas"));
+  const indep = redSospechosa ? 1 : dispDe(g);
+  if (orden.length > 1) {
+    // Hay otras versiones. Una versión distinta solo abre un conflicto si tiene peso: la envían al menos dos navegadores
+    // desde dos redes distintas, o la lectura automática de alguna de sus fotos ve exactamente esas cifras. Si no (por
+    // ejemplo, un único envío con otras cifras), una mesa ya verificada por dos fuentes sigue verificada, y ese envío
+    // queda a la vista en la ficha y en la cola del panel «Verificadas con otra versión», pero no cuenta ni se publica
+    // su foto. Así un envío suelto, por error o a propósito, no puede quitar la verificación a una mesa.
+    const conPeso = (gr) => (redesDe(gr) >= 2 && dispDe(gr) >= 2) || gr.some(iaRespalda);
+    if (indep < 2 || orden.slice(1).some(conPeso)) return { estado: "conflicto", cifras: g[0].cifras, n_indep: indep, publicas: [] };
+  }
   const ver = indep >= 2;
   return { estado: ver ? "verificada" : "pendiente", cifras: g[0].cifras, n_indep: indep, publicas: ver ? g.filter(sinDenuncia).map(e => e.hash) : [] };
 }
@@ -556,7 +606,7 @@ export async function recalcular(env) {
   const provs = new Set(pend.map(p => p.prov));
   for (let i = 0; i < pend.length; i += 100) {
     const lote = pend.slice(i, i + 100); const ids = lote.map(p => p.mesa_id);
-    const envs = (await env.DB.prepare(`SELECT hash, mesa_id, cifras, firma, cuadra, dispositivo, ip_hash, ts, estado, flags, denuncias, ia_estado FROM envios WHERE mesa_id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all()).results;
+    const envs = (await env.DB.prepare(`SELECT hash, mesa_id, cifras, firma, cuadra, dispositivo, ip_hash, ts, estado, flags, denuncias, ia_estado, ${IA_RECALCULO} AS ia FROM envios WHERE mesa_id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all()).results;
     const porMesa = new Map(); for (const e of envs) { if (!porMesa.has(e.mesa_id)) porMesa.set(e.mesa_id, []); porMesa.get(e.mesa_id).push(e); }
     const stmts = [];
     for (const p of lote) {
@@ -591,7 +641,7 @@ async function publicarProvincia(env, prov) {
   ]);
   const porMesa = new Map(); for (const e of envs.results) { if (!porMesa.has(e.mesa_id)) porMesa.set(e.mesa_id, []);
     // Antes de la hora de publicar: ni cifras ni foto de cada envío (solo su estado y la hora).
-    porMesa.get(e.mesa_id).push({ h: e.hash, c: visible ? JSON.parse(e.cifras) : null, ok: e.cuadra, geo: e.geo_ok, ts: e.ts, est: e.estado, mot: e.motivo, f: JSON.parse(e.flags || "[]"), pub: visible ? e.publica : 0, den: e.denuncias >= Number(env.DENUNCIAS_OCULTAR || 2) && !String(e.flags).includes("foto_aprobada") ? 1 : 0 }); }
+    porMesa.get(e.mesa_id).push({ h: e.hash, c: visible ? JSON.parse(e.cifras) : null, ok: e.cuadra, geo: e.geo_ok, ts: e.ts, est: e.estado, mot: e.motivo, f: JSON.parse(e.flags || "[]").filter(x => x !== AVISO_CIFRAS_IA), pub: visible ? e.publica : 0, den: e.denuncias >= Number(env.DENUNCIAS_OCULTAR || 2) && !String(e.flags).includes("foto_aprobada") ? 1 : 0 }); }
   const mesas = cons.results.map(c => ({ id: c.mesa_id, municipio: c.municipio, local: c.local, censo: c.censo, estado: c.estado, nueva: c.nueva ? 1 : 0, cifras: visible && c.cifras ? JSON.parse(c.cifras) : null,
     n: c.n_envios, indep: c.n_indep, fotos: porMesa.get(c.mesa_id) || [] }));
   await env.FOTOS.put(`public/prov/${prov}.json`, JSON.stringify({ prov, generado: ahora(), totales_visibles: visible, candidaturas: cands.results, mesas }), { httpMetadata: { contentType: "application/json" } });
@@ -696,6 +746,28 @@ async function admin(req, env, url) {
     args.push(...SIN_LEER, ...CUARENTENA.map(f => `%"${f}"%`));
     if (prov) { sql += " AND e.prov = ?"; args.push(prov); }
     sql += " GROUP BY m.id ORDER BY t LIMIT 30";
+    return json({ mesas: await conEnvios(env, (await env.DB.prepare(sql).bind(...args).all()).results) });
+  }
+  if (p === "cola" && req.method === "GET" && url.searchParams.get("estado") === "otra_version") {
+    // Mesas verificadas en las que alguien ha enviado otras cifras sin el peso suficiente para abrir un conflicto
+    // (ver calcularConsenso). Siguen verificadas; aquí se pueden mirar y, si hace falta, resolver con «Esta es la buena».
+    const prov = url.searchParams.get("prov"); const args = [];
+    let sql = `SELECT c.mesa_id, c.prov, m.muni, m.municipio, m.censo, m.local, m.nueva, c.estado, c.cifras, c.n_envios, c.n_indep
+      FROM consenso c JOIN mesas m ON m.id = c.mesa_id
+      WHERE c.estado = 'verificada' AND (SELECT COUNT(DISTINCT e.firma) FROM envios e WHERE e.mesa_id = c.mesa_id AND e.estado != 'invalida' AND e.cuadra = 1) > 1`;
+    if (prov) { sql += " AND c.prov = ?"; args.push(prov); }
+    sql += " ORDER BY c.actualizado DESC LIMIT 30";
+    return json({ mesas: await conEnvios(env, (await env.DB.prepare(sql).bind(...args).all()).results) });
+  }
+  if (p === "cola" && req.method === "GET" && url.searchParams.get("estado") === "cifras_ia") {
+    // Mesas verificadas o validadas con algún envío cuyas cifras no coinciden con lo que la lectura automática ve con
+    // seguridad en su foto. Sin prioridad: para repasarlas cuando haya tiempo (las más recientes primero).
+    const prov = url.searchParams.get("prov"); const args = [`%"${AVISO_CIFRAS_IA}"%`];
+    let sql = `SELECT m.id AS mesa_id, m.prov, m.muni, m.municipio, m.censo, m.local, m.nueva, c.estado, c.cifras, c.n_envios, c.n_indep, MAX(e.ts) AS t
+      FROM envios e JOIN consenso c ON c.mesa_id = e.mesa_id JOIN mesas m ON m.id = e.mesa_id
+      WHERE c.estado IN ('verificada','validada') AND e.estado != 'invalida' AND e.flags LIKE ?`;
+    if (prov) { sql += " AND e.prov = ?"; args.push(prov); }
+    sql += " GROUP BY m.id ORDER BY t DESC LIMIT 30";
     return json({ mesas: await conEnvios(env, (await env.DB.prepare(sql).bind(...args).all()).results) });
   }
   if (p === "leer_en_espera" && req.method === "POST") {
@@ -1006,11 +1078,26 @@ async function accesoValido(req, env) {
 // Lee la foto con un modelo de visión y devuelve las cifras en los mismos campos que el formulario.
 // Se usa para dos cosas: marcar en amarillo lo que la persona ha escrito distinto de lo que se ve en la foto,
 // y avisarte en el panel cuando unas cifras no parecen coincidir con su foto. También detecta lo que no es un acta.
-export function flagsLectura(l) {
+export function flagsLectura(l, cifras) {
   const f = [];
   if (l && l.es_acta === false) f.push("ia_no_acta");
   if (l && l.inapropiada === true) f.push("ia_inapropiada");
+  if (l && l.es_acta !== false && cifrasDistintasIA(l, cifras) >= 2) f.push(AVISO_CIFRAS_IA);
   return f;
+}
+// Aviso solo para el panel (no frena la verificación ni se publica): la lectura automática ve en la foto, con fiabilidad
+// alta (la cifra en número coincide con la escrita en letra), al menos dos cifras distintas de las que se han enviado.
+// Sirve para encontrar, después, mesas verificadas cuyas cifras escritas no parecen las de su foto.
+const AVISO_CIFRAS_IA = "ia_cifras_distintas";
+export function cifrasDistintasIA(l, cifras) {
+  if (!l || !l.fiab || !cifras) return 0;
+  let n = 0;
+  for (const [k, f] of Object.entries(l.fiab)) {
+    if (f !== "alta") continue;
+    const leido = k in (l.cand || {}) ? l.cand[k] : l[k], enviado = k in (cifras.cand || {}) ? cifras.cand[k] : cifras[k];
+    if (Number.isInteger(leido) && Number.isInteger(enviado) && leido !== enviado) n++;
+  }
+  return n;
 }
 // Fiabilidad de cada cifra: el acta trae cada número dos veces, «en letra» y «en número». Si las dos lecturas
 // coinciden, la cifra es fiable (alta); si solo se lee una, media; si no coinciden, baja.
@@ -1018,24 +1105,65 @@ export function flagsLectura(l) {
 // Modelos de visión que se pueden probar desde la versión de pruebas (el de la pública se fija con MODELO_IA)
 const MODELOS_IA = ["@cf/meta/llama-3.2-11b-vision-instruct", "@cf/meta/llama-4-scout-17b-16e-instruct",
   "@cf/mistralai/mistral-small-3.1-24b-instruct", "@cf/google/gemma-3-12b-it"];
+// Versión de la forma de leer. Las lecturas guardadas con otra versión no se reutilizan en el formulario (se vuelve a leer).
+const LECTURA_VERSION = 3;
+
+// Cifra escrita con letras («treinta y uno», «trenta-u», «trinta e un»...) convertida a número. Entiende castellano,
+// valenciano/catalán y gallego, que son las lenguas de las actas bilingües más habituales. Si no la entiende, null.
+const PALABRAS_NUM = (() => {
+  const m = {};
+  const pon = (v, ...ps) => ps.forEach(p => { m[p] = v; });
+  pon(0, "cero", "zero"); pon(1, "uno", "un", "una", "u", "unha"); pon(2, "dos", "dues", "dous", "duas"); pon(3, "tres");
+  pon(4, "cuatro", "quatre", "catro"); pon(5, "cinco", "cinc"); pon(6, "seis", "sis"); pon(7, "siete", "set", "sete");
+  pon(8, "ocho", "vuit", "huit", "oito"); pon(9, "nueve", "nou", "nove"); pon(10, "diez", "deu", "dez"); pon(11, "once", "onze");
+  pon(12, "doce", "dotze"); pon(13, "trece", "tretze"); pon(14, "catorce", "catorze"); pon(15, "quince", "quinze");
+  pon(16, "dieciseis", "setze", "dezaseis"); pon(17, "diecisiete", "disset", "desset", "dezasete");
+  pon(18, "dieciocho", "divuit", "dihuit", "dezaoito"); pon(19, "diecinueve", "dinou", "denou", "dezanove");
+  pon(20, "veinte", "vint", "vinte"); pon(30, "treinta", "trenta", "trinta"); pon(40, "cuarenta", "quaranta", "corenta");
+  pon(50, "cincuenta", "cinquanta"); pon(60, "sesenta", "seixanta"); pon(70, "setenta", "setanta");
+  pon(80, "ochenta", "vuitanta", "huitanta", "oitenta"); pon(90, "noventa", "noranta");
+  pon(100, "cien", "ciento", "cent", "cents", "cen", "cento");
+  pon(200, "doscientos", "doscientas", "douscentos", "duascentas"); pon(300, "trescientos", "trescientas", "trescentos", "trescentas");
+  pon(400, "cuatrocientos", "cuatrocientas", "catrocentos", "catrocentas"); pon(500, "quinientos", "quinientas", "cincocentos", "cincocentas");
+  pon(600, "seiscientos", "seiscientas", "seiscentos", "seiscentas"); pon(700, "setecientos", "setecientas", "setecentos", "setecentas");
+  pon(800, "ochocientos", "ochocientas", "oitocentos", "oitocentas"); pon(900, "novecientos", "novecientas", "novecentos", "novecentas");
+  ["uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve"].forEach((u, i) => { m["veinti" + u] = 21 + i; });
+  m.veintiun = 21; m.veintiuna = 21;
+  return m;
+})();
+export function letraANumero(t) {
+  if (typeof t !== "string") return null;
+  const p = t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z]+/g, " ").trim().split(" ").filter(x => x && !["y", "i", "e"].includes(x));
+  if (!p.length) return null;
+  let total = 0, actual = 0;
+  for (const w of p) {
+    if (w === "mil") { total += (actual || 1) * 1000; actual = 0; continue; }
+    // «dos-cents», «tres-centes» (catalán): unidad seguida de «cents/centes»
+    if ((w === "cents" || w === "centes") && actual > 0 && actual < 10) { actual *= 100; continue; }
+    const v = PALABRAS_NUM[w]; if (v === undefined) return null;
+    actual += v;
+  }
+  return total + actual;
+}
 async function leerConIA(env, fotoBuf, prov, modeloPedido) {
   const modelo = modeloPedido || env.MODELO_IA || MODELO_IA;
-  const cands = (await env.DB.prepare("SELECT codigo, siglas, denominacion FROM candidaturas WHERE prov = ? ORDER BY orden").bind(prov).all()).results;
+  const cands = await candidaturasDe(env, prov);
   const lista = cands.map((c, i) => `${i + 1}. ${c.denominacion || c.siglas} (${c.siglas})`).join("\n");
   const prompt = `Esta imagen debería ser la foto de un ACTA DE ESCRUTINIO de unas elecciones españolas: un impreso con unas casillas
 de totales arriba y una tabla de candidaturas con los votos rellenados a mano.
-Cada cifra aparece dos veces: escrita con letras (columna «En letra») y con números (columna «En número», a la derecha).
+Cada cifra puede aparecer dos veces: escrita con palabras (columna «En letra») y con números (columna «En número», a la derecha).
 Responde SOLO con un objeto JSON válido, sin texto adicional ni explicaciones, con esta forma exacta:
-{"es_acta": true, "inapropiada": false, "electores": [N, L], "votantes": [N, L], "nulos": [N, L], "blanco": [N, L], "votos": [[F, N, L], [F, N, L], ...]}
-- N: la cifra escrita con números. L: la cifra escrita con letras, convertida a número (por ejemplo «treinta y uno» = 31).
-  L siempre es un número entero, nunca palabras.
-- Usa null cuando la casilla esté vacía o no se lea. Nunca pongas letras, guiones ni la letra N: solo números enteros o null.
+{"es_acta": true, "inapropiada": false, "electores": [N, "L"], "votantes": [N, "L"], "nulos": [N, "L"], "blanco": [N, "L"], "votos": [[F, N, "L"], ...]}
+- N: la cifra escrita con números, como número entero. Lee todos sus dígitos: 20 no es 2, 30 no es 3 ni 0.
+- "L": copia LITERALMENTE las palabras escritas en la casilla «En letra», entre comillas (por ejemplo "treinta y uno").
+  No conviertas las palabras a número. Si esa casilla está vacía o no se lee, pon null. Nunca copies ahí la cifra en número.
+- Usa null cuando una casilla esté vacía o no se lea.
 - es_acta: false si la imagen no es un acta de escrutinio. inapropiada: true si contiene desnudos, contenido sexual, violencia u otra cosa ofensiva.
 - electores: «Total electores (1+2)»; si esa casilla está vacía, el número de electores según las listas del censo (casilla 1). votantes: «Total votantes (A+B)», la suma de A y B, no solo A.
-  nulos y blanco: votos nulos y votos en blanco.
-- votos: un trío [F, N, L] por cada fila de la tabla de candidaturas que tenga algo escrito, donde F es el número
-  de fila impreso a la izquierda (1, 2, 3...). Las filas en blanco no se ponen. Comprueba que cada cifra va con
-  el número de su fila: si una fila está vacía, la siguiente sigue llevando su propio número. No repitas filas.
+  nulos y blanco: votos nulos y votos en blanco (casillas de arriba a la derecha).
+- votos: un trío [F, N, "L"] por cada fila de la tabla de candidaturas que tenga algo escrito, donde F es el número de
+  fila impreso a la izquierda (1, 2, 3...). Comprueba que cada cifra va con el número de su fila: si una fila está vacía,
+  la siguiente sigue llevando su propio número. No repitas filas.
   Como referencia, las ${cands.length} candidaturas de esta provincia, en el orden de las filas, son:
 ${lista}`;
   const datosFoto = "data:image/jpeg;base64," + aBase64(fotoBuf);
@@ -1045,30 +1173,51 @@ ${lista}`;
     ? { messages: [sistema, { role: "user", content: prompt }], image: datosFoto }
     : { messages: [sistema, { role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: datosFoto } }] }] };
   let r;
-  try { r = iaSimulada(env) ? iaDePrueba(fotoBuf) : await env.AI.run(modelo, { ...entrada, max_tokens: 900, temperature: 0 }); }
+  try { r = iaSimulada(env) ? iaDePrueba(fotoBuf) : await env.AI.run(modelo, { ...entrada, max_tokens: 1000, temperature: 0 }); }
   catch (e) { const err = new Error("ia_no_disponible: " + String(e && e.message || e).slice(0, 300)); err.sinCoste = true; throw err; }
   // En pruebas locales, una foto con el comentario {"_falla": true} simula que el servicio está saturado
   if (iaSimulada(env) && /"_falla":\s*true/.test(String(r && r.response))) { const err = new Error("ia_no_disponible: simulado"); err.sinCoste = true; throw err; }
+  // …y con {"_rota": true}, que el modelo contesta algo que no se puede leer (eso sí se cobra y cuenta como intento)
+  if (iaSimulada(env) && /"_rota":\s*true/.test(String(r && r.response))) r = { response: "respuesta sin datos" };
   const o = jsonDeRespuesta(r && (r.response ?? r.result?.response ?? r.choices?.[0]?.message?.content));
   const n = (v) => (Number.isInteger(v) && v >= 0 ? v : (typeof v === "string" && /^\d+$/.test(v.trim()) ? Number(v) : null));
+  // Fiabilidad: «alta» solo si la cifra en número coincide con las PALABRAS de la casilla «En letra», que convierte el
+  // servidor (el modelo solo las copia). Si la letra falta, no se entiende o el modelo devuelve otra vez un número
+  // (se lo puede haber inventado copiando la cifra), «media». Si letra y número no coinciden, «baja».
   const fiab = {};
   const leer = (clave, v) => {
-    const [num, letra] = Array.isArray(v) ? [n(v[0]), n(v[1])] : [n(v), null];
+    const [num, letraTxt] = Array.isArray(v) ? [n(v[0]), v[1]] : [n(v), null];
+    const letra = typeof letraTxt === "string" && !/\d/.test(letraTxt) ? letraANumero(letraTxt) : null;
     if (num == null && letra == null) return null;
     fiab[clave] = num != null && letra != null ? (num === letra ? "alta" : "baja") : "media";
     return num != null ? num : letra;
   };
-  // Cada voto llega como [fila, número, letra]; si el modelo no da la fila ([número, letra]), se toma el orden de la lista
-  const porFila = {}; const votos = Array.isArray(o.votos) ? o.votos : [];
+  // Cada voto llega como [fila, número, letra]; si el modelo no da la fila ([número, letra]), se toma el orden de la lista.
+  // (Se probó a pedir también el nombre escrito en cada fila para no depender del orden, pero el modelo copiaba los
+  // nombres de la lista de referencia en vez de leerlos, así que no servía.)
+  const porCand = {}; const votos = Array.isArray(o.votos) ? o.votos : [];
   votos.forEach((v, i) => {
-    if (Array.isArray(v) && v.length >= 3 && Number.isInteger(Number(v[0])) && Number(v[0]) >= 1) porFila[Number(v[0])] = [v[1], v[2]];
-    else porFila[i + 1] = v;
+    if (Array.isArray(v) && v.length >= 3 && Number.isInteger(Number(v[0])) && Number(v[0]) >= 1) porCand[Number(v[0]) - 1] = [v[1], v[2]];
+    else porCand[i] = v;
   });
-  const cand = {}; cands.forEach((c, i) => { cand[c.codigo] = leer(c.codigo, porFila[i + 1] ?? null); });
-  const res = { es_acta: o.es_acta !== false, inapropiada: o.inapropiada === true, electores: leer("electores", o.electores), votantes: leer("votantes", o.votantes),
+  const cand = {}; cands.forEach((c, i) => { cand[c.codigo] = leer(c.codigo, porCand[i] ?? null); });
+  // Control de cuadre: si lo leído no suma (candidaturas + blanco + nulos = votantes), alguna cifra o alguna fila está mal
+  // leída, aunque no se sepa cuál. Entonces ninguna candidatura se da por fiable (no se pone nada en amarillo por ellas).
+  const vot = leer("_v", o.votantes), bl = leer("_b", o.blanco), nu = leer("_n", o.nulos); delete fiab._v; delete fiab._b; delete fiab._n;
+  const sumaCand = Object.values(cand).reduce((a, x) => a + (x || 0), 0);
+  const noCuadra = vot == null || sumaCand + (bl || 0) + (nu || 0) !== vot;
+  if (noCuadra) for (const c of cands) if (fiab[c.codigo] === "alta") fiab[c.codigo] = "media";
+  const res = { v: LECTURA_VERSION, no_cuadra: noCuadra, es_acta: o.es_acta !== false, inapropiada: o.inapropiada === true, electores: leer("electores", o.electores), votantes: leer("votantes", o.votantes),
     nulos: leer("nulos", o.nulos), blanco: leer("blanco", o.blanco), cand, fiab, modelo };
   if (env.MODO_PRUEBAS === "1" && r && r.usage) res.uso = r.usage;   // tokens gastados, para calcular el coste en las pruebas
+  if (env.MODO_PRUEBAS === "1") res.bruto = o;                         // respuesta del modelo tal cual, para ajustar la lectura
   return res;
+}
+// Las candidaturas de cada provincia no cambian: se guardan en memoria para no pedirlas a la base con cada foto
+const CANDIDATURAS = new Map();
+async function candidaturasDe(env, prov) {
+  if (!CANDIDATURAS.has(prov)) CANDIDATURAS.set(prov, (await env.DB.prepare("SELECT codigo, siglas, denominacion FROM candidaturas WHERE prov = ? ORDER BY orden").bind(prov).all()).results);
+  return CANDIDATURAS.get(prov);
 }
 // Saca el objeto JSON de la respuesta del modelo. Algunos modelos lo devuelven ya como objeto y otros como texto,
 // a veces con texto alrededor o cortado al final (si se acaban los tokens); en ese caso se recorta a la última fila completa.
@@ -1104,6 +1253,9 @@ async function devolverCupoIA(env) {
 }
 // El formulario pide la lectura en cuanto la persona elige la foto (mientras copia las cifras).
 async function leerParaFormulario(req, env) {
+  // La web ya no pide esta lectura (el formulario no muestra lo que se lee en la foto): las fotos se leen solo cuando se
+  // envían. Por eso fuera de la versión de pruebas está cerrada: así nadie puede gastar el cupo de lecturas sin enviar nada.
+  if (env.MODO_PRUEBAS !== "1") return json({ error: "no_encontrado" }, 404);
   if (!iaActiva(env)) return json({ error: "desactivada" }, 404);
   if (!abierto(env)) return json({ error: "cerrado" }, 403);
   const ip = ipVisitante(req, env);
@@ -1114,7 +1266,9 @@ async function leerParaFormulario(req, env) {
   const modeloPrueba = env.MODO_PRUEBAS === "1" && MODELOS_IA.includes(String(form.get("modelo") || "")) ? String(form.get("modelo")) : null;
   if (!(foto instanceof File) || foto.size > 2_500_000 || foto.size < 5_000 || !/^\d{2}$/.test(prov)) return json({ error: "parametros" }, 400);
   const buf = await foto.arrayBuffer(); const hash = await sha256hex(buf);
-  const ya = await env.DB.prepare("SELECT lectura FROM lecturas WHERE hash = ?").bind(hash).first();
+  const guardada = await env.DB.prepare("SELECT lectura FROM lecturas WHERE hash = ?").bind(hash).first();
+  // Una lectura hecha con una versión anterior de la lectura no se reutiliza: se vuelve a leer
+  const ya = guardada && (() => { try { return JSON.parse(guardada.lectura).v === LECTURA_VERSION; } catch { return false; } })() ? guardada : null;
   const mesaId = String(form.get("mesa_id") || "").toUpperCase();
   if (!ya && mesaId) {
     const c = await env.DB.prepare("SELECT c.estado, (SELECT COUNT(*) FROM envios e WHERE e.mesa_id = c.mesa_id AND e.ia_estado = 'hecha' AND e.estado != 'invalida') AS n FROM consenso c WHERE c.mesa_id = ?").bind(mesaId).first();
@@ -1131,6 +1285,35 @@ async function leerParaFormulario(req, env) {
   await env.DB.prepare("INSERT OR REPLACE INTO lecturas (hash, lectura, ip_hash, ts) VALUES (?,?,?,?)").bind(hash, JSON.stringify(lectura), ipHash, ahora()).run();
   return json({ hash, lectura });
 }
+// Lee una foto con la IA y guarda el resultado. Devuelve "hecha", "saturado", "fallo" u "otra" (ya la tenía otra tarea).
+// Suma 1 al contador del tope de lecturas (se manda junto con el resultado, en la misma operación de la base)
+const sumarLectura = (env) => env.DB.prepare("INSERT INTO contador (clave, n) VALUES ('lecturas_ia', 1) ON CONFLICT(clave) DO UPDATE SET n = n + 1");
+async function leerUnaFoto(env, e) {
+  // Se reserva antes de leerla («leyendo»): si otra tarea coincide en el tiempo, se la salta y no se lee dos veces
+  const reserva = await env.DB.prepare(`UPDATE envios SET ia_estado = 'leyendo', ia_ts = ?, ia_intentos = ia_intentos + 1
+    WHERE hash = ? AND ia_estado IN ('pendiente','forzada','en_espera') RETURNING ia_intentos`).bind(ahora(), e.hash).first();
+  if (!reserva) return "otra";
+  const recalcular = env.DB.prepare("INSERT INTO pendientes (mesa_id, prov, ts) VALUES (?,?,?) ON CONFLICT(mesa_id) DO UPDATE SET ts = excluded.ts").bind(e.mesa_id, e.prov, ahora());
+  try {
+    const o = await env.FOTOS.get(`foto/${e.hash}.jpg`);
+    if (!o) { await env.DB.prepare("UPDATE envios SET ia_estado = 'error' WHERE hash = ?").bind(e.hash).run(); return "fallo"; }
+    const l = await leerConIA(env, await o.arrayBuffer(), e.prov);
+    const flags = [...new Set([...JSON.parse(e.flags || "[]"), ...flagsLectura(l, e.cifras ? JSON.parse(e.cifras) : null)])];
+    await env.DB.batch([env.DB.prepare("UPDATE envios SET ia = ?, ia_estado = 'hecha', flags = ? WHERE hash = ?").bind(JSON.stringify(l), JSON.stringify(flags), e.hash), recalcular, sumarLectura(env)]);
+    return "hecha";
+  } catch (err) {
+    console.error("IA cron", err);
+    if (err.sinCoste) {   // servicio saturado: vuelve a la lista sin contar como intento
+      await env.DB.prepare("UPDATE envios SET ia_estado = 'pendiente', ia_intentos = MAX(0, ia_intentos - 1) WHERE hash = ?").bind(e.hash).run();
+      return "saturado";
+    }
+    const otraVez = reserva.ia_intentos < MAX_INTENTOS_IA;
+    // si ya no se vuelve a intentar, se recalcula la mesa para que la foto aparezca en la cola de revisión manual
+    // (una respuesta ilegible sí se cobra: cuenta para el tope)
+    await env.DB.batch([env.DB.prepare("UPDATE envios SET ia_estado = ? WHERE hash = ?").bind(otraVez ? "pendiente" : "error", e.hash), sumarLectura(env), ...(otraVez ? [] : [recalcular])]);
+    return "fallo";
+  }
+}
 // El cron lee las fotos enviadas sin lectura previa (por ejemplo, de quien se salta la web). Hasta entonces no se publican.
 // Va aparte del recálculo del mapa, así que una lectura lenta no retrasa los resultados.
 async function leerPendientesIA(env) {
@@ -1140,14 +1323,19 @@ async function leerPendientesIA(env) {
   //  - si llega una foto con otras cifras, la mesa pasa a conflicto y entonces sí se leen sus fotos en espera;
   //  - antes de verificarse, como mucho FOTOS_LEIDAS_POR_VERSION fotos leídas con las mismas cifras (por si llegan muchas a la vez);
   //  - van primero las que se fuerzan desde el panel y después las de mesas verificadas (son las que se publicarían).
-  // Si una lectura falla (por ejemplo, el servicio está saturado), la foto se vuelve a intentar en los minutos siguientes,
-  // hasta MAX_INTENTOS_IA veces; después queda para la revisión manual (cola «Fotos aún sin leer» del panel).
+  // Se leen IA_PARALELO fotos a la vez (cada lectura empieza en cuanto termina otra), como mucho IA_POR_MINUTO por tarea y sin
+  // empezar ninguna nueva pasados 50 s (la tarea siguiente, un minuto después, sigue por donde se quedó).
+  // Si el servicio de lectura está saturado, la foto vuelve a la lista sin gastar ningún intento ni nada del tope, y quien
+  // estaba leyendo espera unos segundos. Si el modelo contesta algo que no se puede leer, la foto se vuelve a intentar en las
+  // tareas siguientes, hasta MAX_INTENTOS_IA veces; después queda para la revisión manual (cola «Fotos aún sin leer»).
+  // Mientras tanto, las fotos de mesas verificadas también aparecen en esa cola, por si se quieren aprobar a mano.
   const t0 = ahora(); const N = Number(env.FOTOS_LEIDAS_POR_VERSION || 3);
+  const porMinuto = Math.max(1, Number(env.IA_POR_MINUTO || 300)), paralelo = Math.max(1, Number(env.IA_PARALELO || 30));
   // Fotos que se quedaron a medio leer (la tarea se cortó): vuelven a la lista
   await env.DB.prepare("UPDATE envios SET ia_estado = 'pendiente' WHERE ia_estado = 'leyendo' AND ia_ts < ?").bind(t0 - 5 * 60 * 1000).run();
-  const cand = (await env.DB.prepare(`SELECT e.hash, e.mesa_id, e.prov, e.flags, e.firma, e.ia_estado, c.estado AS mesa_estado FROM envios e LEFT JOIN consenso c ON c.mesa_id = e.mesa_id
+  const cand = (await env.DB.prepare(`SELECT e.hash, e.mesa_id, e.prov, e.flags, e.firma, e.cifras, e.ia_estado, c.estado AS mesa_estado FROM envios e LEFT JOIN consenso c ON c.mesa_id = e.mesa_id
     WHERE e.ia_estado IN ('pendiente','forzada') OR (e.ia_estado = 'en_espera' AND c.estado IN ('conflicto','revision'))
-    ORDER BY (e.ia_estado = 'forzada') DESC, (c.estado IN ('verificada','validada')) DESC, (e.ia_estado = 'en_espera') DESC, e.ts LIMIT 150`).all()).results;
+    ORDER BY (e.ia_estado = 'forzada') DESC, (c.estado IN ('verificada','validada')) DESC, (e.ia_estado = 'en_espera') DESC, e.ts LIMIT ?`).bind(porMinuto).all()).results;
   const mesas = [...new Set(cand.map(e => e.mesa_id))]; const leidas = new Map();
   for (let i = 0; i < mesas.length; i += 90) {
     const ids = mesas.slice(i, i + 90);
@@ -1162,34 +1350,27 @@ async function leerPendientesIA(env) {
     if ((verificada && n >= 2) || n >= N) { if (e.ia_estado !== "en_espera") espera.push(e.hash); } else { pend.push(e); leidas.set(k, n + 1); } }
   for (let i = 0; i < espera.length; i += 90) { const h = espera.slice(i, i + 90);
     await env.DB.prepare(`UPDATE envios SET ia_estado = 'en_espera' WHERE hash IN (${h.map(() => "?").join(",")}) AND ia_estado = 'pendiente'`).bind(...h).run(); }
-  for (let i = 0; i < pend.length; i += 15) {
-    // Sin empezar tandas nuevas pasados 45 s: la siguiente tarea (dentro de un minuto) sigue por donde se quedó
-    if (ahora() - t0 > 45000) break;
-    const tanda = pend.slice(i, i + 15);
-    // Se reservan antes de leerlas («leyendo»): si otra tarea coincide en el tiempo, se las salta y no se leen dos veces
-    const reservadas = (await env.DB.prepare(`UPDATE envios SET ia_estado = 'leyendo', ia_ts = ?, ia_intentos = ia_intentos + 1
-      WHERE hash IN (${tanda.map(() => "?").join(",")}) AND ia_estado IN ('pendiente','forzada','en_espera') RETURNING hash, ia_intentos`).bind(ahora(), ...tanda.map(e => e.hash)).all()).results;
-    const intentos = new Map(reservadas.map(r => [r.hash, r.ia_intentos]));
-    await Promise.all(tanda.filter(e => intentos.has(e.hash)).map(async (e) => {
-      try {
-        const o = await env.FOTOS.get(`foto/${e.hash}.jpg`);
-        if (!o) { await env.DB.prepare("UPDATE envios SET ia_estado = 'error' WHERE hash = ?").bind(e.hash).run(); return; }
-        if (!(await hayCupoIA(env))) { await env.DB.prepare("UPDATE envios SET ia_estado = 'omitida' WHERE hash = ?").bind(e.hash).run(); return; }
-        let l; try { l = await leerConIA(env, await o.arrayBuffer(), e.prov); } catch (err) { if (err.sinCoste) await devolverCupoIA(env); throw err; }
-        const flags = [...new Set([...JSON.parse(e.flags || "[]"), ...flagsLectura(l)])];
-        await env.DB.batch([
-          env.DB.prepare("UPDATE envios SET ia = ?, ia_estado = 'hecha', flags = ? WHERE hash = ?").bind(JSON.stringify(l), JSON.stringify(flags), e.hash),
-          env.DB.prepare("INSERT INTO pendientes (mesa_id, prov, ts) VALUES (?,?,?) ON CONFLICT(mesa_id) DO UPDATE SET ts = excluded.ts").bind(e.mesa_id, e.prov, ahora()),
-        ]);
-      } catch (err) {
-        console.error("IA cron", err);
-        const otraVez = intentos.get(e.hash) < MAX_INTENTOS_IA;
-        await env.DB.batch([
-          env.DB.prepare("UPDATE envios SET ia_estado = ? WHERE hash = ?").bind(otraVez ? "pendiente" : "error", e.hash),
-          // si ya no se vuelve a intentar, se recalcula la mesa para que la foto aparezca en la cola de revisión manual
-          ...(otraVez ? [] : [env.DB.prepare("INSERT INTO pendientes (mesa_id, prov, ts) VALUES (?,?,?) ON CONFLICT(mesa_id) DO UPDATE SET ts = excluded.ts").bind(e.mesa_id, e.prov, ahora())]),
-        ]);
-      }
-    }));
+  // Tope de lecturas: se mira una vez por tarea cuántas quedan. Si no queda ninguna, las fotos pasan de golpe a «omitida»
+  // (cola «Fotos aún sin leer» del panel) en unas pocas operaciones, en vez de una por foto, para no saturar la base.
+  const tope = Number(env.MAX_LECTURAS_IA || 100000);
+  const hechas = (await env.DB.prepare("SELECT COALESCE(MAX(n), 0) AS n FROM contador WHERE clave = 'lecturas_ia'").first()).n;
+  const quedan = Math.max(0, tope - hechas);
+  if (quedan < pend.length) {
+    const sobran = pend.splice(quedan);
+    for (let i = 0; quedan === 0 && i < sobran.length; i += 90) {
+      const lote = sobran.slice(i, i + 90);
+      await env.DB.batch([
+        env.DB.prepare(`UPDATE envios SET ia_estado = 'omitida' WHERE hash IN (${lote.map(() => "?").join(",")}) AND ia_estado IN ('pendiente','forzada','en_espera')`).bind(...lote.map(e => e.hash)),
+        ...[...new Map(lote.map(e => [e.mesa_id, e])).values()].map(e => env.DB.prepare("INSERT INTO pendientes (mesa_id, prov, ts) VALUES (?,?,?) ON CONFLICT(mesa_id) DO UPDATE SET ts = excluded.ts").bind(e.mesa_id, e.prov, ahora())),
+      ]);
+    }
   }
+  let siguiente = 0;
+  const lector = async () => {
+    while (siguiente < pend.length && ahora() - t0 < 50000) {
+      const resultado = await leerUnaFoto(env, pend[siguiente++]);
+      if (resultado === "saturado") await new Promise(listo => setTimeout(listo, 3000));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(paralelo, pend.length) }, lector));
 }

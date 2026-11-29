@@ -22,9 +22,19 @@ def lectura_de(cifras, **extra):
          "votos": [cifras["cand"][c] for c in cands.values()]}
     l.update(extra); return l
 
+UNID = "cero uno dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince dieciséis diecisiete dieciocho diecinueve veinte veintiuno veintidós veintitrés veinticuatro veinticinco veintiséis veintisiete veintiocho veintinueve".split()
+DECE = {3: "treinta", 4: "cuarenta", 5: "cincuenta", 6: "sesenta", 7: "setenta", 8: "ochenta", 9: "noventa"}
+CENT = {1: "ciento", 2: "doscientos", 3: "trescientos", 4: "cuatrocientos", 5: "quinientos", 6: "seiscientos", 7: "setecientos", 8: "ochocientos", 9: "novecientos"}
+def en_letra(n):
+    # cifra escrita con palabras, como en la columna «En letra» del acta (hasta 999)
+    if n == 100: return "cien"
+    c, r = divmod(n, 100); t = [CENT[c]] if c else []
+    if r or not c: t.append(UNID[r] if r < 30 else DECE[r // 10] + (" y " + UNID[r % 10] if r % 10 else ""))
+    return " ".join(t)
+
 def lectura_pares(cifras, dudosos=()):
-    # como la devolvería el modelo: [cifra en número, cifra en letra]; en "dudosos" la letra no coincide
-    par = lambda k, v: [v, v + 1 if k in dudosos else v]
+    # como la devolvería el modelo: [cifra en número, cifra en letra copiada tal cual]; en "dudosos" la letra no coincide
+    par = lambda k, v: [v, en_letra(v + 1 if k in dudosos else v)]
     return {"es_acta": True, "inapropiada": False, **{k: par(k, cifras[k]) for k in ("electores", "votantes", "nulos", "blanco")},
             "votos": [par(cod, cifras["cand"][cod]) for cod in cands.values()]}
 
@@ -39,13 +49,13 @@ def multipart(campos):
         out.write(b"\r\n")
     out.write(f"--{bnd}--\r\n".encode()); return out.getvalue(), bnd
 
-def post_envio(cifras, variante=0, disp=None, ip="1.1.1.1", mesa="12-002-01-001-U", sin_tapar=False, lectura="auto", imagen=None):
+def post_envio(cifras, variante=0, disp=None, ip="1.1.1.1", mesa="12-002-01-001-U", sin_tapar=False, lectura="auto", imagen=None, dhash=None):
     img = ImageOps.exif_transpose(Image.open(imagen or ACTA)).convert("RGB")
     if variante: img = img.rotate(variante * 0.3, expand=False, fillcolor="white")   # foto distinta => huella distinta
     if not sin_tapar: img = tapar(img)
     if lectura == "auto": lectura = lectura_de(cifras) if cifras.get("cand") and len(cifras["cand"]) == len(cands) else None
     foto = jpeg(img, 1600, 80, lectura); mini = jpeg(img, 480, 65)
-    datos = {"mesa_id": mesa, "cifras": cifras, "hash": hashlib.sha256(foto).hexdigest(), "dhash": f"{variante:016x}",
+    datos = {"mesa_id": mesa, "cifras": cifras, "hash": hashlib.sha256(foto).hexdigest(), "dhash": dhash or f"{variante:016x}",
              "dispositivo": disp or uuid.uuid4().hex, "geo": None, "ts_foto": None}
     body, bnd = multipart({"foto": foto, "mini": mini, "datos": json.dumps(datos)})
     req = urllib.request.Request(BASE + "/api/envio", data=body, method="POST",
@@ -73,11 +83,11 @@ def cifras_ain(**cambios):
     v.update(cambios)
     return {"electores": 121, "votantes": 96, "nulos": 1, "blanco": 1, "cand": {cands[k]: n for k, n in v.items()}}
 
-def post_nueva(mesa, variante, ip):
+def post_nueva(mesa, variante, ip, disp=None):
     import types
     img = tapar(ImageOps.exif_transpose(Image.open(ACTA)).convert("RGB").rotate(variante * 0.3, fillcolor="white"))
     foto = jpeg(img, 1600, 80, lectura_de(cifras_ain())); mini = jpeg(img, 480, 65)
-    datos = {"mesa_id": mesa, "mesa_nueva": True, "cifras": cifras_ain(), "hash": hashlib.sha256(foto).hexdigest(), "dhash": f"{variante:016x}", "dispositivo": uuid.uuid4().hex}
+    datos = {"mesa_id": mesa, "mesa_nueva": True, "cifras": cifras_ain(), "hash": hashlib.sha256(foto).hexdigest(), "dhash": f"{variante:016x}", "dispositivo": disp or uuid.uuid4().hex}
     body, bnd = multipart({"foto": foto, "mini": mini, "datos": json.dumps(datos)})
     req = urllib.request.Request(BASE + "/api/envio", data=body, method="POST", headers={"content-type": f"multipart/form-data; boundary={bnd}", "cf-connecting-ip": ip})
     try:
@@ -95,7 +105,7 @@ if __name__ == "__main__":
     cron(); s, p = get("/api/public/prov/12.json"); m = next((x for x in p["mesas"] if x["id"] == "12-002-01-001-U"), None)
     check("mesa de Aín verificada con 2 fuentes", m and m["estado"] == "verificada" and m["indep"] == 2, m and (m["estado"], m["indep"]))
     s, r = post_envio(cifras_ain(PP=29, PSOE=21), variante=2, ip="10.0.0.3"); check("versión alterada que cuadra aceptada", s == 200 and r["cuadra"], r)
-    cron(); s, p = get("/api/public/prov/12.json"); m = next(x for x in p["mesas"] if x["id"] == "12-002-01-001-U")
+    cron(); cron(); s, p = get("/api/public/prov/12.json"); m = next(x for x in p["mesas"] if x["id"] == "12-002-01-001-U")
     check("mesa pasa a conflicto", m["estado"] == "conflicto", m["estado"])
     s, r = post_envio(cifras_ain(VOX=19), variante=3, ip="10.0.0.4"); check("acta que no cuadra RECHAZADA", s == 400 and r["error"] == "no_cuadra", r)
     s, r = post_envio({"electores": 121, "votantes": 96, "nulos": 1, "blanco": 1, "cand": {}}, variante=4, ip="10.0.0.5"); check("cifras incompletas rechazadas", s == 400, r)
@@ -232,6 +242,13 @@ if __name__ == "__main__":
     d = json.loads(urllib.request.urlopen(urllib.request.Request(BASE + "/api/leer", data=body, method="POST", headers={"content-type": f"multipart/form-data; boundary={bnd}"})).read())
     fb = d["lectura"]["fiab"]
     check("fiabilidad: alta si letra y número coinciden, baja si no", fb["votantes"] == "alta" and fb[cands["PSOE"]] == "alta" and fb[cands["PP"]] == "baja" and d["lectura"]["cand"][cands["PP"]] == 19, fb)
+    # Si el modelo da la letra como cifra (pudo inventarla copiando el número) o la deja vacía, la fiabilidad es media
+    def leer_foto(lectura, giro):
+        foto = jpeg(img.rotate(giro), 1600, 80, lectura); body, bnd = multipart({"foto": foto, "prov": "12"})
+        return json.loads(urllib.request.urlopen(urllib.request.Request(BASE + "/api/leer", data=body, method="POST", headers={"content-type": f"multipart/form-data; boundary={bnd}"})).read())["lectura"]
+    c = cifras_ain(); l = lectura_pares(c); l["votantes"] = [c["votantes"], c["votantes"]]; l["nulos"] = [c["nulos"], None]
+    d = leer_foto(l, 2)
+    check("fiabilidad: media si la letra llega como cifra o vacía", d["fiab"]["votantes"] == "media" and d["fiab"]["nulos"] == "media" and d["fiab"]["blanco"] == "alta", d["fiab"])
 
     # ---- Conflicto con lectura que delata la versión mala y resolución por mesa
     m4 = otras[12] if len(otras) > 12 else otras[2]
@@ -282,7 +299,8 @@ if __name__ == "__main__":
     s, r = get("/admin/api/reabrir_mesa", admin=True, method="POST", body={"mesa_id": m4}); cron()
     s2, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == m4)
     s3, q = get("/admin/api/mesa?id=" + m4, admin=True)
-    check("«Volver a revisar esta mesa» deshace la validación", s == 200 and mm["estado"] == "conflicto" and all(e["estado"] == "pendiente" for e in q["mesas"][0]["envios"]), (mm["estado"], r))
+    # (sin la validación vuelve a quedar verificada: la versión mala es un solo envío y su foto no ve esas cifras)
+    check("«Volver a revisar esta mesa» deshace la validación", s == 200 and mm["estado"] == "verificada" and all(e["estado"] == "pendiente" for e in q["mesas"][0]["envios"]), (mm["estado"], r))
     s, r = get("/admin/api/acciones?mesa=" + m4, admin=True); check("y queda anotado en el registro", r["acciones"][0]["decision"] == "reabierta", r["acciones"][:1])
     # ---- Registro de decisiones encadenado: se comprueba con el mismo programa que puede usar cualquiera
     import importlib.util
@@ -317,33 +335,64 @@ if __name__ == "__main__":
     s, r = get("/api/public/oficial/12.json")
     check("y se publica tal cual, sin campos desconocidos", s == 200 and r["mesas"]["12-002-01-001-U"]["cand"] == {"C01": 50} and r["municipios"]["002"]["cand"]["?OTRA"] == 3 and "extra" not in r, r)
     s, r = get("/admin/api/oficial", method="POST", body={"prov": "12", "datos": bueno}); check("sin contraseña no se puede cargar", s in (401, 403), s)
-    # ---- Ninguna foto se publica sin lectura automática: si el servicio falla, la foto espera y se reintenta
-    mesas_f = [m[0] for m in json.load(open("public/data/mesas/12.json"))["mesas"] if not m[0].startswith("12-002-")][60:62]
-    m5 = mesas_f[0]; falla = {**lectura_de(cifras_ain()), "_falla": True}
+    # ---- Ninguna foto se publica sin lectura automática. Si el servicio está saturado, la foto espera sin gastar intentos;
+    #      si el modelo contesta algo ilegible, se reintenta hasta 6 veces y después queda para la revisión manual
+    mesas_f = [m[0] for m in json.load(open("public/data/mesas/12.json"))["mesas"] if not m[0].startswith("12-002-")][60:63]
+    m5, m6 = mesas_f[0], mesas_f[2]
+    falla = {**lectura_de(cifras_ain()), "_falla": True}; rota = {**lectura_de(cifras_ain()), "_rota": True}
     cron(); cron()   # que no quede ninguna lectura pendiente de las pruebas anteriores
     s, st0 = get("/admin/api/estadisticas", admin=True)
     s, ra = post_envio(cifras_ain(), variante=601, ip="10.60.0.1", mesa=m5, lectura=falla)
     s, rb = post_envio(cifras_ain(), variante=602, ip="10.60.0.2", mesa=m5, lectura=falla); cron(); cron()
     s, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == m5)
-    check("si la IA no puede leer, la mesa se verifica igual (las cifras cuentan)", mm["estado"] == "verificada", mm["estado"])
+    check("si la IA está saturada, la mesa se verifica igual (las cifras cuentan)", mm["estado"] == "verificada", mm["estado"])
     check("…pero sus fotos no se publican", all(not f["pub"] for f in mm["fotos"]), [f["pub"] for f in mm["fotos"]])
     s, st1 = get("/admin/api/estadisticas", admin=True)
-    check("los intentos fallidos no gastan del tope de lecturas", st1["lecturas_ia"] == st0["lecturas_ia"], (st0["lecturas_ia"], st1["lecturas_ia"]))
+    check("los intentos con la IA saturada no gastan del tope de lecturas", st1["lecturas_ia"] == st0["lecturas_ia"], (st0["lecturas_ia"], st1["lecturas_ia"]))
+    s, q = get("/admin/api/cola?estado=sin_leer", admin=True)
+    check("las fotos que esperan lectura salen en la cola «Fotos aún sin leer» del panel", any(x["mesa_id"] == m5 for x in q["mesas"]))
+    for _ in range(5): cron()
     s, q = get("/admin/api/mesa?id=" + m5, admin=True)
-    check("tras un fallo, la foto vuelve a la cola de lectura", all(e["ia_estado"] == "pendiente" for e in q["mesas"][0]["envios"]), [e["ia_estado"] for e in q["mesas"][0]["envios"]])
+    check("con la IA saturada no se agotan los intentos: sigue esperando su lectura", all(e["ia_estado"] == "pendiente" for e in q["mesas"][0]["envios"]), [e["ia_estado"] for e in q["mesas"][0]["envios"]])
+    s, rc = post_envio(cifras_ain(), variante=603, ip="10.60.0.3", mesa=m6, lectura=rota)
+    s, rd = post_envio(cifras_ain(), variante=604, ip="10.60.0.4", mesa=m6, lectura=rota)
+    for _ in range(2): cron()
+    s, q = get("/admin/api/mesa?id=" + m6, admin=True)
+    check("si el modelo contesta algo ilegible, la foto vuelve a la cola de lectura", all(e["ia_estado"] == "pendiente" for e in q["mesas"][0]["envios"]), [e["ia_estado"] for e in q["mesas"][0]["envios"]])
+    for _ in range(5): cron()
+    s, q = get("/admin/api/mesa?id=" + m6, admin=True)
+    check("tras 6 respuestas ilegibles se deja de intentar", all(e["ia_estado"] == "error" for e in q["mesas"][0]["envios"]), [e["ia_estado"] for e in q["mesas"][0]["envios"]])
     s, q = get("/admin/api/cola?estado=sin_leer", admin=True)
-    check("aparece en la cola «Fotos aún sin leer» del panel", any(x["mesa_id"] == m5 for x in q["mesas"]))
-    for _ in range(4): cron()
-    s, q = get("/admin/api/mesa?id=" + m5, admin=True)
-    check("tras 6 intentos fallidos se deja de intentar", all(e["ia_estado"] == "error" for e in q["mesas"][0]["envios"]), [e["ia_estado"] for e in q["mesas"][0]["envios"]])
+    check("y queda en la cola para aprobarla a mano", any(x["mesa_id"] == m6 for x in q["mesas"]))
+    get("/admin/api/aprobar_foto", admin=True, method="POST", body={"hash": rc["hash"]}); cron()
+    s, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == m6)
+    check("al aprobarla a mano, se publica (solo esa)", {f["h"]: f["pub"] for f in mm["fotos"]} == {rc["hash"]: 1, rd["hash"]: 0}, [(f["h"][:8], f["pub"]) for f in mm["fotos"]])
+    # ---- Con el tope de lecturas alcanzado, las fotos pasan de golpe a la revisión manual (sin intentar leerlas una a una)
+    import subprocess
+    sql = lambda q: subprocess.run(["npx", "wrangler", "d1", "execute", "recuento", "--local", "-c", "wrangler.toml", "--command", q], capture_output=True, text=True)
+    s, st = get("/admin/api/estadisticas", admin=True); tope = st["tope_lecturas_ia"]
+    sql(f"INSERT INTO contador (clave, n) VALUES ('lecturas_ia', {tope}) ON CONFLICT(clave) DO UPDATE SET n = {tope}")
+    m7 = [m[0] for m in json.load(open("public/data/mesas/12.json"))["mesas"] if not m[0].startswith("12-002-")][64]
+    s, re1 = post_envio(cifras_ain(), variante=701, ip="10.70.0.1", mesa=m7); s, re2 = post_envio(cifras_ain(), variante=702, ip="10.70.0.2", mesa=m7); cron(); cron()
+    s, q = get("/admin/api/mesa?id=" + m7, admin=True)
+    check("con el tope alcanzado, las fotos quedan como «omitidas» sin leer", all(e["ia_estado"] == "omitida" for e in q["mesas"][0]["envios"]), [e["ia_estado"] for e in q["mesas"][0]["envios"]])
     s, q = get("/admin/api/cola?estado=sin_leer", admin=True)
-    check("y sigue en la cola para aprobarla a mano", any(x["mesa_id"] == m5 for x in q["mesas"]))
-    get("/admin/api/aprobar_foto", admin=True, method="POST", body={"hash": ra["hash"]}); cron()
-    s, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == m5)
-    check("al aprobarla a mano, se publica (solo esa)", {f["h"]: f["pub"] for f in mm["fotos"]} == {ra["hash"]: 1, rb["hash"]: 0}, [(f["h"][:8], f["pub"]) for f in mm["fotos"]])
-    s, q = get("/admin/api/cola?estado=sin_leer", admin=True)
-    s2, q2 = get("/admin/api/mesa?id=" + m5, admin=True)
-    check("la foto aprobada sale de la cola y la otra sigue", any(x["mesa_id"] == m5 for x in q["mesas"]) and q2["mesas"][0]["envios"], len(q["mesas"]))
+    check("y van a la cola «Fotos aún sin leer» para aprobarlas a mano", any(x["mesa_id"] == m7 for x in q["mesas"]))
+    s, st2 = get("/admin/api/estadisticas", admin=True)
+    check("el contador no pasa del tope", st2["lecturas_ia"] == tope, (st2["lecturas_ia"], tope))
+    sql("UPDATE contador SET n = 0 WHERE clave = 'lecturas_ia'")
+    # ---- Aviso solo para el panel: la IA ve con seguridad otras cifras en la foto (no frena la verificación ni se publica)
+    m8 = [m[0] for m in json.load(open("public/data/mesas/12.json"))["mesas"] if not m[0].startswith("12-002-")][66]
+    leida = cifras_ain(PSOE=34, PP=16)   # en la foto «pone» otra cosa en dos candidaturas (y lo leído sigue cuadrando)
+    s, rf1 = post_envio(cifras_ain(), variante=801, ip="10.80.0.1", mesa=m8, lectura=lectura_pares(leida))
+    s, rf2 = post_envio(cifras_ain(), variante=802, ip="10.80.0.2", mesa=m8, lectura=lectura_pares(cifras_ain())); cron(); cron()
+    s, q = get("/admin/api/mesa?id=" + m8, admin=True); fl = {e["hash"]: e["flags"] for e in q["mesas"][0]["envios"]}
+    check("si la IA ve con seguridad otras cifras, el envío lleva el aviso", "ia_cifras_distintas" in fl[rf1["hash"]] and "ia_cifras_distintas" not in fl[rf2["hash"]], fl)
+    s, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == m8)
+    check("…pero la mesa se verifica igual (solo es un aviso)", mm["estado"] == "verificada", mm["estado"])
+    check("…y el aviso no se publica", all("ia_cifras_distintas" not in f["f"] for f in mm["fotos"]), [f["f"] for f in mm["fotos"]])
+    s, q = get("/admin/api/cola?estado=cifras_ia", admin=True)
+    check("aparece en la cola «Verificadas en las que la IA lee otras cifras»", any(x["mesa_id"] == m8 for x in q["mesas"]), [x["mesa_id"] for x in q["mesas"]])
     # ---- Un acta fotografiada con luz cálida (bombilla, farola) sigue pareciendo un acta
     import tempfile
     im = ImageOps.exif_transpose(Image.open(ACTA)).convert("RGB"); R, G, B = im.split()
@@ -411,4 +460,55 @@ if __name__ == "__main__":
             c = _rnd.choice(cl[muni]); s, r = post_ap("/api/apuntarme", {"colegio": c[0], "dispositivo": uuid.uuid4().hex}, f"10.71.{prov}.{int(muni) % 250}")
             if r.get("colegio") != c[0]: malos.append((c[0], r))
     check("el servidor reconoce como colegio la primera mesa de cada colegio de la lista", not malos, malos)
+    # Dos fotos distintas de mesas distintas con la misma huella visual (pasa a menudo: todas las actas tienen la misma
+    # maqueta). No es una foto repetida: el envío cuenta con normalidad.
+    s1, r1 = post_envio(cifras_ain(), variante=777, mesa="12-003-01-001-A", ip="10.80.0.1", dhash="00000000000000c7")
+    s2, r2 = post_envio(cifras_ain(), variante=778, mesa="12-004-01-001-U", ip="10.80.0.2", dhash="00000000000000c7")
+    check("misma huella visual en dos mesas distintas: el envío no se descarta", s1 == 200 and not r1.get("ya_enviada") and s2 == 200 and not r2.get("ya_enviada") and "foto_reutilizada" not in r2.get("avisos", []), (r1, r2))
+    # ---- Una versión distinta enviada por una sola fuente no quita la verificación a una mesa
+    lib = [m[0] for m in json.load(open("public/data/mesas/12.json"))["mesas"] if not m[0].startswith(("12-002-", "12-003-", "12-004-"))][40:50]
+    ma = lib[0]
+    post_envio(cifras_ain(), variante=900, ip="10.90.0.1", mesa=ma); post_envio(cifras_ain(), variante=901, ip="10.90.0.2", mesa=ma); cron(); cron()
+    # otras cifras, desde una sola fuente, y la lectura de su foto no ve esas cifras (ve las buenas)
+    s, r = post_envio(cifras_ain(PP=29, PSOE=21), variante=902, ip="10.90.0.3", mesa=ma, lectura=lectura_de(cifras_ain())); hd = r.get("hash"); cron(); cron()
+    s, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == ma)
+    check("un único envío con otras cifras: la mesa sigue verificada", mm["estado"] == "verificada", mm["estado"])
+    check("y la foto de ese envío no se publica", next(f for f in mm["fotos"] if f["h"] == hd)["pub"] == 0)
+    s, q = get("/admin/api/cola?estado=otra_version", admin=True)
+    check("la mesa aparece en la cola «Verificadas con otra versión»", s == 200 and any(x["mesa_id"] == ma for x in q["mesas"]), s)
+    # la misma versión distinta desde una segunda red y otro navegador: ya tiene peso y abre el conflicto
+    post_envio(cifras_ain(PP=29, PSOE=21), variante=903, ip="10.90.0.4", mesa=ma, lectura=lectura_de(cifras_ain())); cron(); cron()
+    s, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == ma)
+    check("la versión distinta desde dos redes abre el conflicto", mm["estado"] == "conflicto", mm["estado"])
+    # varios «navegadores» desde la misma red no bastan
+    mb = lib[1]
+    post_envio(cifras_ain(), variante=910, ip="10.91.0.1", mesa=mb); post_envio(cifras_ain(), variante=911, ip="10.91.0.2", mesa=mb); cron(); cron()
+    for k in range(3): post_envio(cifras_ain(PP=29, PSOE=21), variante=912 + k, ip="10.91.0.9", mesa=mb, lectura=lectura_de(cifras_ain()))
+    cron(); cron(); s, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == mb)
+    check("tres navegadores distintos desde una misma red no quitan la verificación", mm["estado"] == "verificada", mm["estado"])
+    # ---- En una mesa validada a mano, una foto que llega después no se publica sola
+    mc = lib[2]
+    post_envio(cifras_ain(), variante=920, ip="10.92.0.1", mesa=mc); post_envio(cifras_ain(PP=29, PSOE=21), variante=921, ip="10.92.0.2", mesa=mc); cron(); cron()
+    s, q = get("/admin/api/mesa?id=" + mc, admin=True); buena = next(e["firma"] for e in q["mesas"][0]["envios"] if e["cifras"]["cand"][cands["PP"]] == 19)
+    get("/admin/api/resolver_mesa", admin=True, method="POST", body={"mesa_id": mc, "firma": buena}); cron()
+    s, r = post_envio(cifras_ain(), variante=922, ip="10.92.0.3", mesa=mc); hn = r.get("hash"); cron(); cron()
+    s, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == mc)
+    check("mesa validada: la foto validada se publica", mm["estado"] == "validada" and any(f["pub"] == 1 for f in mm["fotos"] if f["h"] != hn), [(f["h"][:6], f["pub"]) for f in mm["fotos"]])
+    check("mesa validada: una foto nueva con las mismas cifras no se publica sola", next(f for f in mm["fotos"] if f["h"] == hn)["pub"] == 0)
+    # ---- Imagen enorme (que la web nunca manda): se rechaza sin abrirla
+    grande = io.BytesIO(); Image.new("RGB", (4000, 4000), (240, 240, 235)).save(grande, "JPEG", quality=50); grande = grande.getvalue()
+    mini = jpeg(tapar(ImageOps.exif_transpose(Image.open(ACTA)).convert("RGB")), 480, 65)
+    datos = {"mesa_id": lib[3], "cifras": cifras_ain(), "hash": hashlib.sha256(grande).hexdigest(), "dispositivo": uuid.uuid4().hex}
+    body, bnd = multipart({"foto": grande, "mini": mini, "datos": json.dumps(datos)})
+    try: urllib.request.urlopen(urllib.request.Request(BASE + "/api/envio", data=body, method="POST", headers={"content-type": f"multipart/form-data; boundary={bnd}", "cf-connecting-ip": "10.93.0.1"})); sb, rb = 200, {}
+    except urllib.error.HTTPError as e: sb, rb = e.code, json.loads(e.read())
+    check(f"foto de 4000×4000 ({len(grande) // 1000} KB) rechazada antes de abrirla", sb == 400 and rb.get("error") == "tamano_foto", (sb, rb))
+    # ---- «Mi mesa no aparece»: una mesa nueva por navegador cada 10 minutos
+    dn = uuid.uuid4().hex
+    s1, r1 = post_nueva("12-005-01-001-X", 930, "10.94.0.1", disp=dn)
+    s2, r2 = post_nueva("12-005-01-001-X", 931, "10.94.0.1", disp=dn)
+    s3, r3 = post_nueva("12-005-01-001-Y", 932, "10.94.0.1", disp=dn)
+    check("mesa nueva: la primera se acepta y otra foto de la misma también", s1 == 200 and s2 == 200, (s1, r1, s2, r2))
+    check("mesa nueva: una segunda mesa nueva del mismo navegador espera", s3 == 429 and r3.get("error") == "demasiadas_mesas_nuevas", (s3, r3))
+    s, q = get("/admin/api/mesa?id=12-005-01-001-Y", admin=True); check("y esa mesa no llega a crearse", s == 404, s)
     print("\nRESULTADO:", "todo correcto" if ok else "HAY FALLOS")

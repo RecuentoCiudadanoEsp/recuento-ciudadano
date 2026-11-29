@@ -29,7 +29,7 @@ Coste estimado del mes de las elecciones: plan Workers de pago (5 $) + R2 (1–2
 
 | | Pública | Pruebas |
 |---|---|---|
-| Dirección | https://recuentociudadano.es | https://recuento-ciudadano-pruebas.recuentociudadanoesp.workers.dev |
+| Dirección | https://recuentociudadano.es | Subdominio `workers.dev` de la cuenta, protegido con Cloudflare Access |
 | Worker | `recuento-ciudadano` | `recuento-ciudadano-pruebas` |
 | Rama de GitHub | `main` | `pruebas` |
 | Base de datos / fotos | `recuento` / `recuento-fotos` | `recuento-pruebas` / `recuento-fotos-pruebas` |
@@ -138,18 +138,30 @@ la web no deja y el servidor la rechaza.
   todas las fotos coincidentes vienen de la misma IP y esa IP ha enviado actas de muchas mesas en una hora
   (`MAX_MESAS_RED_HORA`, 8 por defecto), cuentan como una sola fuente.
 - **Pendiente:** un solo envío. Se muestra, pero no cuenta en los totales.
-- **En conflicto:** envíos válidos con cifras distintas. Va a la cola del panel.
-- **En revisión:** la mesa es nueva ("Mi mesa no aparece") o el envío tiene alertas (foto repetida en otra mesa, foto
+- **Mi mesa no aparece:** como mucho una mesa nueva por navegador cada `MINUTOS_MESA_NUEVA` minutos (10) y
+  `MAX_MESAS_NUEVAS_IP_HORA` (10) por conexión y hora. Varias fotos de la misma mesa nueva cuentan como una.
+- **En conflicto:** envíos válidos con cifras distintas. Va a la cola del panel. Una versión distinta solo abre un
+  conflicto si tiene peso: la envían al menos dos navegadores desde dos redes distintas, o la lectura automática de su foto
+  ve exactamente esas cifras. Si una mesa ya está verificada y llega un único envío con otras cifras, la mesa sigue
+  verificada; ese envío se ve en la ficha, no cuenta ni se publica su foto, y aparece en la cola del panel
+  **Verificadas con otra versión**. Así un envío suelto, por error o a propósito, no quita la verificación a una mesa.
+- **En revisión:** la mesa es nueva ("Mi mesa no aparece") o el envío tiene alertas (foto
   anterior al cierre, muchas mesas desde el mismo dispositivo —`MAX_MESAS_DISPOSITIVO_30MIN`: a partir de la 9.ª mesa
   distinta en media hora—, o la lectura automática dice que no es un acta). No cuenta hasta que lo revises.
   (El servidor aún admite una comprobación de distancia al colegio, `DISTANCIA_MAX_METROS`, pero la lista oficial de
   mesas no trae coordenadas de los colegios y el formulario ya no pide la ubicación, así que no se aplica.)
-- **Validada:** has marcado un envío como válido en el panel; manda sobre lo demás.
+- **Validada:** has marcado un envío como válido en el panel; manda sobre lo demás. En una mesa validada solo se publican
+  las fotos validadas o aprobadas en el panel: las que lleguen después no salen solas, aunque traigan las mismas cifras.
 
 **Qué fotos son públicas.** Una foto solo se muestra cuando su mesa está verificada (y la foto coincide con la
 versión verificada) o cuando la has validado tú. Las de mesas pendientes, en conflicto o en revisión no se ven: en la
 ficha aparece el envío con sus cifras y el aviso "se publicará cuando otra persona envíe la misma acta". Así nadie puede
 publicar una imagen cualquiera subiéndola una vez. Tú las ves todas en el panel.
+
+**Tamaño de la foto.** La web reduce cada foto a 1600 px de ancho (y como mucho el doble de alto). El servidor lee el
+tamaño en la cabecera del archivo antes de abrir la imagen y rechaza las de más de 6 megapíxeles o 4000 px de lado:
+abrir una imagen enorme gastaría más memoria de la que tiene y harían fallar a la vez los envíos de otras personas. Los
+límites de envíos por conexión y navegador también se comprueban antes de abrirla.
 
 **Comprobaciones de la foto.** Al recibirla, el servidor mira que la zona de nombres esté tapada (la web la tapa siempre;
 esto pilla a quien se salta la web) y que la imagen parezca papel (sin mucho color ni tonos de piel). Antes de medir los
@@ -158,10 +170,14 @@ cosa. Si falla algo, la foto queda en **cuarentena**: no se publica nunca aunque
 
 **Lectura automática (Workers AI, `LECTURA_IA = "1"`).** Un modelo de visión lee cada foto: cifras, si es un acta y si es
 inapropiada. Sirve para tres cosas:
-- En el formulario, en cuanto la persona elige la foto: debajo de cada casilla sale lo que se lee en la foto y su
-  fiabilidad: **alta** si coinciden la cifra en letra y en número del acta, **media** si solo se lee una, **baja** si no
-  coinciden. Si lo escrito no coincide, la casilla se pone en amarillo. No se escribe nada solo en las casillas: si dos
-  personas aceptaran la misma lectura errónea, la verificación entre fuentes independientes dejaría de valer.
+- El formulario **no** muestra lo que se lee en la foto. Las fotos se leen solo cuando se envían: la lectura a petición (`/api/leer`) solo
+  existe en la versión de pruebas, para comparar modelos, así que nadie puede gastar el cupo de lecturas sin enviar nada. Se probó a enseñar la lectura debajo de cada casilla, con su
+  fiabilidad (letra y número), pero con actas escritas a mano el modelo a veces desplazaba las cifras de una fila a otra
+  y aun así parecía seguro: una casilla bien copiada podía salir marcada y animar a «corregirla» con una cifra errónea
+  (y si dos personas lo hicieran, la mesa se verificaría con cifras falsas). La lectura se hace en el servidor con cada
+  foto enviada. El modelo copia tal cual las palabras de la columna «En letra» y el servidor las convierte en cifra
+  (castellano, valenciano/catalán y gallego); la fiabilidad es **alta** si coinciden con la cifra en número, **media**
+  si solo hay una y **baja** si no coinciden, y si lo leído no cuadra ninguna candidatura se da por fiable.
 - En el panel: en cada versión de una mesa en conflicto te dice si sus cifras coinciden con lo que se lee en sus fotos.
 - Si dice que no es un acta o que es inapropiada: cuarentena, y además el envío no cuenta para verificar.
 **Solo se lee lo que aporta.** En cuanto una mesa está verificada (o validada por ti), las fotos nuevas de esa mesa no
@@ -172,15 +188,17 @@ verificarse, como mucho `FOTOS_LEIDAS_POR_VERSION` fotos (3) con las mismas cifr
 vez. El formulario tampoco gasta lectura en mesas verificadas. Así todo el cupo va a mesas sin verificar.
 
 **Ninguna foto se publica sin lectura automática o revisión manual.** Mientras una foto no se ha leído, no se publica
-(sus cifras cuentan igual). El cron lee hasta 150 por minuto, primero las de mesas verificadas (son las que se
-publicarían), y va aparte del recálculo del mapa: una lectura lenta no retrasa los resultados. Antes de leer cada foto
-la marca como «leyendo», para que dos tareas que coincidan en el tiempo no la lean dos veces. Si una lectura falla (por
-ejemplo, porque el servicio está saturado), se vuelve a intentar en los minutos siguientes, hasta 6 veces; después, o si
-se llega al tope de lecturas, la foto queda en la cola **Fotos aún sin leer** del panel para aprobarla a mano. Modelo: Llama 4 Scout
+(sus cifras cuentan igual). El cron lee hasta `IA_POR_MINUTO` (300) por minuto, `IA_PARALELO` (50) a la vez, primero las de
+mesas verificadas (son las que se publicarían), y va aparte del recálculo del mapa: una lectura lenta no retrasa los
+resultados. Si el servicio de lectura está saturado, la foto vuelve a la lista sin gastar ningún intento ni nada del tope. El tope se mira una vez por tarea: si ya se ha alcanzado, las fotos pasan de golpe a la cola de revisión manual, sin leerlas una a una. Antes de leer cada foto
+la marca como «leyendo», para que dos tareas que coincidan en el tiempo no la lean dos veces. Si el modelo contesta algo
+que no se puede leer, se vuelve a intentar en los minutos siguientes, hasta 6 veces; después, o si se llega al tope de
+lecturas, la foto queda en la cola **Fotos aún sin leer** del panel para aprobarla a mano (las fotos de mesas verificadas
+que esperan lectura también salen ahí). Modelo: Llama 4 Scout
 (`@cf/meta/llama-4-scout-17b-16e-instruct`), elegido tras compararlo con otros modelos de visión de Workers AI sobre actas
 reales: es el que mejor lee las cifras manuscritas. Coste: Workers AI regala 10.000 "neuronas" al día (unas 120 fotos) y
 después cobra unos 0,0009 $ por foto (unas 80 neuronas; reducir la foto no lo abarata con este modelo). **Red de seguridad:**
-`MAX_LECTURAS_IA` (100.000 por defecto, unos 88 $ como máximo; con 40.000 mesas se esperan unas 88.000 lecturas, ≈ 77 $). Al llegar, se dejan de hacer lecturas: la web sigue
+`MAX_LECTURAS_IA` (170.000 en la versión pública, unos 150 $ como máximo; con 40.000 mesas se esperan unas 88.000 lecturas, ≈ 77 $). Al llegar, se dejan de hacer lecturas: la web sigue
 igual, sin sugerencias, y las fotos de mesas verificadas esperan en la cola **Fotos aún sin leer** del panel. El tope cuenta
 solo las lecturas hechas: si el servicio no llega a leer una foto (no se cobra), no se descuenta. Con `LECTURA_IA = "0"` el coste es cero. El panel
 muestra cuántas lecturas se llevan. Workers AI tiene límites de peticiones por minuto: en el pico, algunas personas no

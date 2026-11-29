@@ -48,7 +48,9 @@ DISTANCIA_MAX_METROS = "400"
 LECTURA_IA = "1"               # lectura automática de las fotos con Workers AI ("0" para desactivarla)
 MAX_LECTURAS_IP_10MIN = "300"
 FOTOS_LEIDAS_POR_VERSION = "3"   # con 3 fotos leídas iguales en una mesa, las siguientes iguales esperan sin gastar
-MAX_LECTURAS_IA = "100000"       # red de seguridad: lecturas automáticas en total (100.000 ≈ 88 $ como máximo con Llama 4 Scout). Al llegar, se dejan de hacer
+IA_PARALELO = "50"               # fotos que se leen a la vez en la tarea de cada minuto (con 30, unas 170 por minuto en la prueba de carga)
+IA_POR_MINUTO = "300"            # fotos como mucho por tarea: 300 es el límite por defecto de Workers AI y no conviene pasar de 350 (cada tarea puede hacer 1.000 consultas a la base)
+MAX_LECTURAS_IA = "170000"       # red de seguridad: lecturas automáticas en total (170.000 ≈ 150 $ como máximo con Llama 4 Scout, a unos 0,00088 $ por foto). Al llegar, se dejan de hacer
 # «Me apunto»: hasta cuándo se puede apuntar (al abrirse los envíos), minutos entre reservas de un mismo navegador,
 # reservas por conexión y hora (alto: muchas conexiones móviles se comparten) e intentos de cancelar por conexión
 APUNTARSE_HASTA = "2026-11-29T20:00:00+01:00"
@@ -56,6 +58,8 @@ VER_APUNTADOS_HASTA = "2026-11-29T23:00:00+01:00"   # después de cerrar, «Me a
 MINUTOS_ENTRE_APUNTADOS = "15"
 MAX_APUNTADOS_IP_HORA = "30"
 MAX_CANCELAR_IP_10MIN = "20"
+MINUTOS_MESA_NUEVA = "10"       # «Mi mesa no aparece»: una mesa nueva por navegador cada 10 minutos…
+MAX_MESAS_NUEVAS_IP_HORA = "10"  # …y como mucho 10 por conexión y hora
 DENUNCIAS_OCULTAR = "2"        # redes distintas que denuncian una foto para ocultarla automáticamente
 DENUNCIAS_MINUTOS = "10"       # ventana de tiempo para limitar las denuncias de cada conexión…
 DENUNCIAS_POR_CONEXION = "3"   # …y cuántas fotos puede denunciar en ella (más de 1: hay conexiones móviles compartidas)
@@ -120,6 +124,8 @@ DISTANCIA_MAX_METROS = "400"
 LECTURA_IA = "1"               # lectura automática de las fotos con Workers AI ("0" para desactivarla)
 MAX_LECTURAS_IP_10MIN = "1000000"   # en pruebas, sin límite: la prueba de carga sale toda de la misma conexión (en la pública: 300)
 FOTOS_LEIDAS_POR_VERSION = "3"   # con 3 fotos leídas iguales en una mesa, las siguientes iguales esperan sin gastar
+IA_PARALELO = "50"               # fotos que se leen a la vez en la tarea de cada minuto (con 30, unas 170 por minuto en la prueba de carga)
+IA_POR_MINUTO = "300"            # fotos como mucho por tarea: 300 es el límite por defecto de Workers AI y no conviene pasar de 350 (cada tarea puede hacer 1.000 consultas a la base)
 MAX_LECTURAS_IA = "2000"         # en pruebas, como mucho unas 2.000 lecturas (≈ 2 $)
 # «Me apunto»: hasta cuándo se puede apuntar (al abrirse los envíos), minutos entre reservas de un mismo navegador,
 # reservas por conexión y hora (alto: muchas conexiones móviles se comparten) e intentos de cancelar por conexión
@@ -128,6 +134,8 @@ VER_APUNTADOS_HASTA = "2026-11-29T23:00:00+01:00"   # después de cerrar, «Me a
 MINUTOS_ENTRE_APUNTADOS = "15"
 MAX_APUNTADOS_IP_HORA = "1000000"
 MAX_CANCELAR_IP_10MIN = "20"
+MINUTOS_MESA_NUEVA = "10"       # «Mi mesa no aparece»: una mesa nueva por navegador cada 10 minutos…
+MAX_MESAS_NUEVAS_IP_HORA = "10"  # …y como mucho 10 por conexión y hora
 DENUNCIAS_OCULTAR = "2"        # redes distintas que denuncian una foto para ocultarla automáticamente
 DENUNCIAS_MINUTOS = "10"       # ventana de tiempo para limitar las denuncias de cada conexión…
 DENUNCIAS_POR_CONEXION = "3"   # …y cuántas fotos puede denunciar en ella (más de 1: hay conexiones móviles compartidas)

@@ -108,7 +108,7 @@ button.small,.btn.small{padding:7px 11px; font-size:14px}
 .checks li{display:flex; gap:8px; padding:8px 10px; border-radius:8px; font-size:15px}
 .checks .ic{font-family:var(--mono); font-weight:600; width:16px; flex:none; text-align:center}
 input.dudoso{background:var(--warn-soft); border-color:var(--warn)} .ayuda{display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; min-height:0; padding:0; margin:0 0 0 6px; border-radius:50%; font-size:12px; font-weight:700; line-height:1; vertical-align:middle; background:var(--accent-soft); color:var(--accent); border:1px solid currentColor; cursor:pointer}
-#fBasicos{align-items:end} #fBasicos label{line-height:1.3} .ayudaTxt{grid-column:1/-1; font-size:13px; background:var(--accent-soft); color:var(--ink); border-radius:8px; padding:8px 10px; margin:6px 0} .pista{font-size:12px; color:var(--muted); min-height:0; margin-top:2px} .pista.f-alta{color:var(--ok)} .pista.f-baja{color:var(--bad); font-weight:600} input.dudoso+.pista{color:var(--warn); font-weight:600}
+#fBasicos{align-items:end} #fBasicos label{line-height:1.3} .ayudaTxt{grid-column:1/-1; font-size:13px; background:var(--accent-soft); color:var(--ink); border-radius:8px; padding:8px 10px; margin:6px 0} .pista{font-size:12px; color:var(--muted); min-height:0; margin-top:2px} .pista.f-alta{color:var(--ok)} .pista.f-baja{color:var(--muted)} input.dudoso+.pista{color:var(--warn); font-weight:600}
 .mapa{width:100%; height:auto; max-height:62vh; display:block; margin:0 auto; touch-action:manipulation} .mapa path{stroke:var(--card); stroke-width:.7; cursor:pointer; transition:opacity .15s} .mapa path:hover{opacity:.75; stroke:var(--ink); stroke-width:1.2}
 .mapa .marco{fill:none; stroke:var(--line); stroke-width:1; pointer-events:none} .mapa .rotulo{fill:var(--muted); font-size:19px; cursor:pointer}
 .leyenda{display:flex; flex-wrap:wrap; gap:10px; font-size:12.5px; color:var(--muted); margin-top:8px} .leyenda i{display:inline-block; width:14px; height:14px; border-radius:3px; vertical-align:-3px; margin-right:4px}
@@ -529,7 +529,7 @@ table.comp tr.difiere td{background:var(--warn-soft)}
       <div class="card"><h2>Qué se publica</h2><p>Las fotos de las actas (con los nombres y firmas tapados), sus cifras, el estado de cada mesa y la hora de cada envío. Nunca se publican el identificador seudonimizado de la conexión ni el identificador del navegador. Las decisiones de revisión quedan en un registro público, sin ningún dato de quien envió la foto.</p></div>
       <div class="card"><h2>Durante cuánto tiempo</h2><p>Las fotos, las cifras y el registro de decisiones se conservan de forma indefinida, porque son la prueba pública de cada acta. El identificador seudonimizado de la conexión y el identificador del navegador (también los de las reservas de colegios) se borrarán como tarde el <b>28 de febrero de 2027</b>, una vez cerradas las posibles reclamaciones sobre el recuento.</p></div>
       <div class="card"><h2>Proveedor del servicio</h2><p>La web está alojada en Cloudflare, que actúa como encargado del tratamiento conforme al Reglamento General de Protección de Datos. No hay publicidad, ni herramientas de analítica, ni botones de redes sociales que rastreen la visita.</p></div>
-      <div class="card"><h2>Almacenamiento en el navegador</h2><p>No se usan cookies de publicidad ni de analítica. El navegador guarda el identificador aleatorio descrito arriba, necesario para la seguridad del servicio. Al apuntarse a un colegio, guarda el código de la reserva y el nombre del colegio, para poder cancelarla sin tener que apuntar el código; se borran al cancelar. Mientras se rellena el formulario, también guarda la mesa elegida y las cifras escritas, para no perderlas si la página se recarga (por ejemplo, al abrir la cámara); no salen del dispositivo y se borran al enviar o al cerrar la pestaña. El formulario de envío (también al leer la foto), el botón para denunciar una foto y los de apuntarse a un colegio y cancelar incluyen una verificación antibots de Cloudflare, que analiza datos técnicos de la conexión y del navegador con el único fin de distinguir a las personas de los programas automáticos (<a href="https://www.cloudflare.com/turnstile-privacy-policy/" target="_blank" rel="noopener">aviso de privacidad de Cloudflare</a>).</p></div>
+      <div class="card"><h2>Almacenamiento en el navegador</h2><p>No se usan cookies de publicidad ni de analítica. El navegador guarda el identificador aleatorio descrito arriba, necesario para la seguridad del servicio. Al apuntarse a un colegio, guarda el código de la reserva y el nombre del colegio, para poder cancelarla sin tener que apuntar el código; se borran al cancelar. Mientras se rellena el formulario, también guarda la mesa elegida y las cifras escritas, para no perderlas si la página se recarga (por ejemplo, al abrir la cámara); no salen del dispositivo y se borran al enviar o al cerrar la pestaña. El formulario de envío, el botón para denunciar una foto y los de apuntarse a un colegio y cancelar incluyen una verificación antibots de Cloudflare, que analiza datos técnicos de la conexión y del navegador con el único fin de distinguir a las personas de los programas automáticos (<a href="https://www.cloudflare.com/turnstile-privacy-policy/" target="_blank" rel="noopener">aviso de privacidad de Cloudflare</a>).</p></div>
       <div class="card"><h2>Derechos</h2><p>Se pueden ejercer los derechos de acceso, rectificación, supresión, oposición y limitación escribiendo a <a href="mailto:privacidad@recuentociudadano.es">privacidad@recuentociudadano.es</a>. Como no se guarda ningún dato que identifique a nadie, es posible que no se pueda saber qué envíos corresponden a quien lo pide; en ese caso, indicar la mesa y la hora aproximada ayuda a localizarlos. Si alguien aparece en una foto publicada, puede pedir que se tape o se retire. También es posible reclamar ante la Agencia Española de Protección de Datos (<a href="https://www.aepd.es" target="_blank" rel="noopener">aepd.es</a>).</p></div>
       <p class="meta">Última actualización: 26 de noviembre de 2026.</p>
     </div>
@@ -793,7 +793,8 @@ $("foto").addEventListener("change",async e=>{ const f=e.target.files[0]; if(!f)
   try{ IMG=await createImageBitmap(f,{imageOrientation:"from-image"}); }catch(err){ IMG=await createImageBitmap(f); }
   ROT=0; RECTS=[]; LECTURA=null; tapar(false); $("editorBox").classList.remove("hide"); $("lblFoto").textContent="Hacer otra foto"; $("recuperado").classList.add("hide");
   dibujar(); revisarEncuadre(); pedirLectura(); validar(); });
-function lienzo(maxW){ const rot=ROT%180!==0; const w0=rot?IMG.height:IMG.width, h0=rot?IMG.width:IMG.height; const s=Math.min(1,maxW/w0);
+// La foto se reduce a maxW de ancho y como mucho el doble de alto: así nunca pasa de lo que el servidor acepta abrir.
+function lienzo(maxW){ const rot=ROT%180!==0; const w0=rot?IMG.height:IMG.width, h0=rot?IMG.width:IMG.height; const s=Math.min(1,maxW/w0,2*maxW/h0);
   const c=document.createElement("canvas"); c.width=Math.round(w0*s); c.height=Math.round(h0*s); const x=c.getContext("2d");
   x.translate(c.width/2,c.height/2); x.rotate(ROT*Math.PI/180); const dw=(rot?c.height:c.width), dh=(rot?c.width:c.height); x.drawImage(IMG,-dw/2,-dh/2,dw,dh); x.setTransform(1,0,0,1,0,0);
   x.fillStyle="#2b2b2b"; for(const r of [...AUTO(),...RECTS]) x.fillRect(r.fx*c.width,r.fy*c.height,r.fw*c.width,r.fh*c.height); return c; }
@@ -829,24 +830,23 @@ function revisarEncuadre(){ const c=lienzo(300), d=c.getContext("2d").getImageDa
   const mal=papel/n<0.3||piel/n>0.3||col/n>0.3; const a=$("avisoEncuadre");
   a.classList.toggle("hide",!mal); a.innerHTML=mal?"<b>Parece que la foto tiene mucho fondo o no es un acta.</b> Acércate para que el acta ocupe casi toda la foto. Si la envías así, no se publicará hasta que la revisemos.":""; }
 
-// ---------- lectura automática: marca en amarillo lo que no coincide con la foto ----------
-let LECTURA=null, LECT_ID=0;
-async function pedirLectura(){ LECTURA=null; marcarDudosos(); const prov=$("sProv").value;
-  if(!CFG.lectura_ia||!abierto()||!IMG||!prov){ $("iaInfo").textContent=""; return; }
-  const id=++LECT_ID; $("iaInfo").innerHTML='<span class="spinner"></span> Leyendo la foto para ayudarte a comprobar las cifras…';
-  try{ const foto=await aBlob(lienzo(1600),0.8); const fd=new FormData(); fd.append("foto",foto,"acta.jpg"); fd.append("prov",prov); const ms=mesaSel(); if(ms) fd.append("mesa_id",ms.id);
-    const tk=await pase(); if(tk) fd.append("turnstile",tk); if(id!==LECT_ID) return;
-    const r=await fetch("/api/leer",{method:"POST",body:fd}); if(id!==LECT_ID) return; const d=await r.json();
-    if(d.omitida){ $("iaInfo").textContent="Esta mesa ya está verificada por varias personas: tu foto se guardará como respaldo."; return; }
-    if(!r.ok||!d.lectura){ $("iaInfo").textContent=""; return; }
-    LECTURA=d.lectura; $("iaInfo").textContent=LECTURA.es_acta===false?"La foto no parece un acta de escrutinio. Revisa que sea la correcta.":"Foto leída. Debajo de cada casilla tienes lo que se lee en la foto y su fiabilidad (alta si coinciden la cifra en letra y en número). No se escribe solo: cópialo tú del acta. En amarillo, lo que no coincide.";
-    validar(); }catch(e){ if(id===LECT_ID) $("iaInfo").textContent=""; } }
+// ---------- lectura automática ----------
+// El formulario no muestra lo que la lectura automática cree ver en la foto. En las pruebas con actas escritas a mano,
+// el modelo a veces desplazaba las cifras de una fila a otra y aun así parecía seguro: una casilla bien copiada podía
+// salir marcada y animar a «corregirla» con una cifra equivocada (y si dos personas lo hicieran, la mesa se verificaría
+// con cifras falsas). La lectura se sigue haciendo en el servidor con cada foto enviada: decide si es un acta y si es
+// apropiada antes de publicarla, y sirve de ayuda en el panel de revisión.
+let LECTURA=null;
+function pedirLectura(){ LECTURA=null; $("iaInfo").textContent=""; }
 function marcarDudosos(){ const campos=[...BASICOS.map(([k])=>["n-"+k,k,null]),...CANDS.map(c=>["c-"+c.codigo,null,c.codigo])];
   for(const [idInput,k,cod] of campos){ const el=$(idInput), p=$("p-"+(k||cod)); if(!el) continue;
     const leido=LECTURA?(k?LECTURA[k]:(LECTURA.cand||{})[cod]):null; const v=el.value===""?null:Number(el.value);
-    const f=LECTURA&&LECTURA.fiab?LECTURA.fiab[k||cod]:null; const dudoso=leido!=null&&v!=null&&v!==leido; el.classList.toggle("dudoso",dudoso);
+    const f=LECTURA&&LECTURA.fiab?LECTURA.fiab[k||cod]:null; const distinto=leido!=null&&v!=null&&v!==leido;
+    // La casilla solo se pone en amarillo si la lectura es fiable (letra y número coinciden). Si no, solo una nota discreta:
+    // la lectura automática se equivoca a veces y no debe hacer dudar a quien ha copiado bien.
+    const dudoso=distinto&&f==="alta"; el.classList.toggle("dudoso",dudoso);
     if(!p) continue; p.className="pista"+(leido!=null?" f-"+(f||"media"):"");
-    p.textContent = leido==null ? "" : dudoso ? `En la foto parece ${leido} (fiabilidad ${f||"media"})` : (v===leido ? `✓ coincide con la foto` : `En la foto: ${leido} · fiabilidad ${f||"media"}`); } }
+    p.textContent = leido==null ? "" : dudoso ? `En la foto parece ${leido} (fiabilidad alta): revisa que esté bien copiado` : distinto ? `En la foto se ha leído ${leido} (fiabilidad ${f||"media"}): si has copiado bien del acta, déjalo así` : (v===leido ? `✓ coincide con la foto` : `En la foto: ${leido} · fiabilidad ${f||"media"}`); } }
 
 // ---------- validación (mismas reglas que el servidor) ----------
 function comprobar(){
@@ -918,7 +918,9 @@ const ERRORES={cerrado:"Los envíos aún no están abiertos.",plazo_terminado:"E
 $("btnEnviar").addEventListener("click",async()=>{
   const {listo,m,c}=comprobar(); if(!listo) return; ENVIANDO=true; validar(); $("resultado").innerHTML='<span class="spinner"></span> Preparando la foto…';
   try{
-    const grande=lienzo(1600), peq=lienzo(480); const foto=await aBlob(grande,0.8), mini=await aBlob(peq,0.65); const hash=await sha256(foto);
+    const grande=lienzo(1600), peq=lienzo(480); let foto=await aBlob(grande,0.8); const mini=await aBlob(peq,0.65);
+    // Si aun así la foto pesa más de lo que admite el servidor (2,5 MB), se comprime un poco más antes de enviarla
+    if(foto.size>2400000) foto=await aBlob(grande,0.6); const hash=await sha256(foto);
     if(!abierto()){ borrarBorrador(); $("resultado").innerHTML=`<div class="banner b-ok"><b>Práctica completada.</b> Tu envío estaría listo: foto de ${Math.round(foto.size/1024)} KB, huella <span class="mono">${hash.slice(0,16)}…</span>. El día de las elecciones será igual.</div>`; return; }
     $("resultado").innerHTML='<span class="spinner"></span> Comprobando que no eres un robot…';
     const tk=await pase(); if(CFG.turnstile_sitekey&&!tk){ $("resultado").innerHTML='<div class="banner b-warn">Completa la verificación antirrobots de arriba y vuelve a pulsar Enviar.</div>'; return; }
