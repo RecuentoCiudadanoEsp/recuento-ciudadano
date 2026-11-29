@@ -110,11 +110,34 @@ async function turnstileOK(env, token, ip) {
   return !!d.success;
 }
 
+// ---------------------------------------------------------------- IP de quien visita
+// Normalmente la IP la pone Cloudflare (cabecera cf-connecting-ip). Pero si se entra por el espejo
+// (una copia de la entrada alojada fuera de Cloudflare, para cuando los operadores bloquean sus direcciones),
+// todas las peticiones llegarían con la IP del espejo y los límites antiabuso tratarían a todo el mundo
+// como una sola persona. Por eso el espejo envía la IP real en «x-ip-real», junto con una clave secreta
+// («x-espejo-clave») que solo conocen el espejo y esta web (secreto ESPEJO_CLAVE). Sin la clave correcta,
+// esa cabecera se ignora, así que nadie puede hacerse pasar por otra IP.
+function ipVisitante(req, env) {
+  const ipCloudflare = req.headers.get("cf-connecting-ip") || "0.0.0.0";
+  const clave = env.ESPEJO_CLAVE || "";
+  if (clave.length < 20) return ipCloudflare; // espejo sin configurar: se usa siempre la IP de Cloudflare
+  if (!mismoTexto(req.headers.get("x-espejo-clave") || "", clave)) return ipCloudflare;
+  const ipReal = (req.headers.get("x-ip-real") || "").trim();
+  // Solo se acepta algo con forma de IP (números y puntos, o hexadecimal y dos puntos)
+  return /^[0-9a-fA-F.:]{3,45}$/.test(ipReal) ? ipReal : ipCloudflare;
+}
+// Compara dos textos tardando siempre lo mismo, para no dar pistas de la clave por el tiempo de respuesta
+function mismoTexto(a, b) {
+  if (a.length !== b.length) return false;
+  let dif = 0; for (let i = 0; i < a.length; i++) dif |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return dif === 0;
+}
+
 // ---------------------------------------------------------------- envío
 async function recibirEnvio(req, env) {
   if (plazoTerminado(env)) return json({ error: "plazo_terminado", mensaje: "El plazo para subir actas terminó el lunes 30 de noviembre a las 23:59 (hora peninsular)." }, 403);
   if (!abierto(env)) return json({ error: "cerrado", mensaje: "Los envíos se abren al cerrar los colegios." }, 403);
-  const ip = req.headers.get("cf-connecting-ip") || "0.0.0.0";
+  const ip = ipVisitante(req, env);
   let form; try { form = await req.formData(); } catch { return json({ error: "formato" }, 400); }
   const foto = form.get("foto"), mini = form.get("mini");
   let d; try { d = JSON.parse(form.get("datos") || "{}"); } catch { return json({ error: "formato" }, 400); }
@@ -247,7 +270,7 @@ async function servirFotoAdmin(env, tipo, hash) {
 async function recibirDenuncia(req, env) {
   const b = await req.json().catch(() => ({}));
   if (!/^[a-f0-9]{64}$/.test(b.hash || "")) return json({ error: "parametros" }, 400);
-  const ip = req.headers.get("cf-connecting-ip") || "0.0.0.0";
+  const ip = ipVisitante(req, env);
   if (!(await turnstileOK(env, b.turnstile, ip))) return json({ error: "verificacion" }, 403);
   const ipHash = await huellaIP(env, ip);
   const t = ahora();
@@ -317,7 +340,7 @@ async function recibirApuntado(req, env) {
   const b = await req.json().catch(() => ({}));
   const pedido = String(b.colegio || "").toUpperCase(); const m = pedido.match(RE_MESA);
   if (!m) return json({ error: "colegio_desconocido" }, 400);
-  const ip = req.headers.get("cf-connecting-ip") || "0.0.0.0";
+  const ip = ipVisitante(req, env);
   if (!(await turnstileOK(env, b.turnstile, ip))) return json({ error: "verificacion", ...(env.MODO_PRUEBAS === "1" ? { detalle: b.turnstile ? ultimoFalloTurnstile : "sin_pase" } : {}) }, 403);
   const colegio = colegioDe(await mesasDeMunicipio(env, m[1], m[2]), pedido);
   if (!colegio) return json({ error: "colegio_desconocido" }, 400);
@@ -347,7 +370,7 @@ async function cancelarApuntado(req, env) {
   await asegurarTablasApuntados(env);
   const b = await req.json().catch(() => ({})); const codigo = limpiarCodigo(b.codigo);
   if (codigo.length !== 6) return json({ error: "codigo", mensaje: "El código tiene 6 caracteres." }, 400);
-  const ip = req.headers.get("cf-connecting-ip") || "0.0.0.0";
+  const ip = ipVisitante(req, env);
   if (!(await turnstileOK(env, b.turnstile, ip))) return json({ error: "verificacion", ...(env.MODO_PRUEBAS === "1" ? { detalle: b.turnstile ? ultimoFalloTurnstile : "sin_pase" } : {}) }, 403);
   // Límite de intentos por conexión, para que nadie pueda ir probando códigos al azar
   const ipHash = await huellaIP(env, ip); const t = ahora();
@@ -1083,7 +1106,7 @@ async function devolverCupoIA(env) {
 async function leerParaFormulario(req, env) {
   if (!iaActiva(env)) return json({ error: "desactivada" }, 404);
   if (!abierto(env)) return json({ error: "cerrado" }, 403);
-  const ip = req.headers.get("cf-connecting-ip") || "0.0.0.0";
+  const ip = ipVisitante(req, env);
   const ipHash = await huellaIP(env, ip);
   let form; try { form = await req.formData(); } catch { return json({ error: "formato" }, 400); }
   const foto = form.get("foto"); const prov = String(form.get("prov") || "");
