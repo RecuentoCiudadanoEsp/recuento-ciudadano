@@ -54,6 +54,7 @@ MAX_LECTURAS_IA = "100000"       # red de seguridad: lecturas automáticas en to
 # «Me apunto»: hasta cuándo se puede apuntar (al abrirse los envíos), minutos entre reservas de un mismo navegador,
 # reservas por conexión y hora (alto: muchas conexiones móviles se comparten) e intentos de cancelar por conexión
 APUNTARSE_HASTA = "2026-11-29T20:00:00+01:00"
+VER_APUNTADOS_HASTA = "2026-11-29T23:00:00+01:00"   # después de cerrar, «Me apunto» se puede seguir consultando hasta esta hora
 MINUTOS_ENTRE_APUNTADOS = "15"
 MAX_APUNTADOS_IP_HORA = "30"
 MAX_CANCELAR_IP_10MIN = "20"
@@ -127,6 +128,7 @@ MAX_LECTURAS_IA = "2000"         # en pruebas, como mucho unas 2.000 lecturas (�
 # «Me apunto»: hasta cuándo se puede apuntar (al abrirse los envíos), minutos entre reservas de un mismo navegador,
 # reservas por conexión y hora (alto: muchas conexiones móviles se comparten) e intentos de cancelar por conexión
 APUNTARSE_HASTA = "2026-11-29T20:00:00+01:00"
+VER_APUNTADOS_HASTA = "2026-11-29T23:00:00+01:00"   # después de cerrar, «Me apunto» se puede seguir consultando hasta esta hora
 MINUTOS_ENTRE_APUNTADOS = "15"
 MAX_APUNTADOS_IP_HORA = "1000000"
 MAX_CANCELAR_IP_10MIN = "20"
