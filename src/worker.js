@@ -66,12 +66,14 @@ function distanciaM(a, b, c, d) { const R = 6371000, r = Math.PI / 180; const x 
 const ahora = () => Date.now();
 function config(env) {
   let zonas = []; try { zonas = JSON.parse(env.ZONAS_DIFUMINADO || "[]"); } catch {}
-  return { nombre: env.NOMBRE || "Recuento Ciudadano", abre: env.ABRE, totales_desde: env.TOTALES_DESDE || env.ABRE,
+  return { nombre: env.NOMBRE || "Recuento Ciudadano", abre: env.ABRE, cierra: env.CIERRA || "", totales_desde: env.TOTALES_DESDE || env.ABRE,
     turnstile_sitekey: env.TURNSTILE_SITEKEY || "", zonas_difuminado: zonas, modo_pruebas: env.MODO_PRUEBAS === "1", lectura_ia: iaActiva(env),
     apuntarse_hasta: env.APUNTARSE_HASTA || env.ABRE, minutos_entre_apuntados: Number(env.MINUTOS_ENTRE_APUNTADOS || 15),
     minutos_entre_denuncias: Number(env.DENUNCIAS_MINUTOS || 10), denuncias_por_conexion: Number(env.DENUNCIAS_POR_CONEXION || 3) };
 }
-const abierto = (env) => env.MODO_PRUEBAS === "1" || ahora() >= Date.parse(env.ABRE);
+// Los envíos se aceptan desde ABRE (cierre de los colegios) hasta CIERRA (fin del plazo para subir actas).
+const plazoTerminado = (env) => env.MODO_PRUEBAS !== "1" && !!env.CIERRA && ahora() >= Date.parse(env.CIERRA);
+const abierto = (env) => (env.MODO_PRUEBAS === "1" || ahora() >= Date.parse(env.ABRE)) && !plazoTerminado(env);
 // Las cifras de votos y las fotos de las actas no se publican hasta que cierran todos los colegios (también en
 // Canarias, a las 21:00 peninsulares), para no difundir resultados mientras todavía se vota en algún sitio.
 // Antes de esa hora solo se ve cuántas mesas tienen foto y cuántas están verificadas.
@@ -110,6 +112,7 @@ async function turnstileOK(env, token, ip) {
 
 // ---------------------------------------------------------------- envío
 async function recibirEnvio(req, env) {
+  if (plazoTerminado(env)) return json({ error: "plazo_terminado", mensaje: "El plazo para subir actas terminó el lunes 30 de noviembre a las 23:59 (hora peninsular)." }, 403);
   if (!abierto(env)) return json({ error: "cerrado", mensaje: "Los envíos se abren al cerrar los colegios." }, 403);
   const ip = req.headers.get("cf-connecting-ip") || "0.0.0.0";
   let form; try { form = await req.formData(); } catch { return json({ error: "formato" }, 400); }

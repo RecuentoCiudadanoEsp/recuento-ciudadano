@@ -31,6 +31,8 @@ NOMBRE = "Recuento Ciudadano"
 ABRE = "2026-11-29T20:00:00+01:00"
 # Hora a partir de la cual se muestran totales en la web pública (cierre en Canarias)
 TOTALES_DESDE = "2026-11-29T21:00:00+01:00"
+# Hora a partir de la cual ya no se aceptan envíos (fin del lunes 30 de noviembre, hora peninsular)
+CIERRA = "2026-12-01T00:00:00+01:00"
 # Clave pública de Turnstile (la secreta va como secreto: npx wrangler secret put TURNSTILE_SECRET)
 TURNSTILE_SITEKEY = "0x4AAAAAAGNuGydN3RWH83nE"
 # Zonas a difuminar automáticamente, en fracciones de la foto [x, y, ancho, alto]. Se calibran con actas reales.
@@ -102,6 +104,8 @@ NOMBRE = "Recuento Ciudadano"
 ABRE = "2026-11-29T20:00:00+01:00"
 # Hora a partir de la cual se muestran totales en la web pública (cierre en Canarias)
 TOTALES_DESDE = "2026-11-29T21:00:00+01:00"
+# Hora a partir de la cual ya no se aceptan envíos (fin del lunes 30 de noviembre, hora peninsular)
+CIERRA = "2026-12-01T00:00:00+01:00"
 # Clave pública de Turnstile (la secreta va como secreto: npx wrangler secret put TURNSTILE_SECRET)
 TURNSTILE_SITEKEY = "0x4AAAAAAGNuGydN3RWH83nE"
 # Zonas a difuminar automáticamente, en fracciones de la foto [x, y, ancho, alto]. Se calibran con actas reales.

@@ -493,7 +493,7 @@ table.comp tr.difiere td{background:var(--warn-soft)}
           <li>Fotografía <b>solo el acta</b>: ni a votantes, ni a los miembros de la mesa, ni papeletas.</li>
           <li>Si el presidente de la mesa o la policía te piden algo, hazles caso. Dentro del local, quien manda es la presidencia de la mesa.</li>
         </ul></div>
-      <div class="card"><h2>Cuándo se publican las cifras</h2><p>Los envíos se abren a las 20:00, cuando cierran los colegios de la península y Baleares. Las cifras y las fotos de las actas se publican a partir de las <b>21:00 (hora peninsular)</b>, cuando también han cerrado los de Canarias, para no difundir resultados mientras todavía se vota en algún lugar. Hasta entonces solo se ve cuántas mesas tienen foto y cuántas están verificadas.</p></div>
+      <div class="card"><h2>Cuándo se publican las cifras</h2><p>Los envíos se abren a las 20:00, cuando cierran los colegios de la península y Baleares. Las cifras y las fotos de las actas se publican a partir de las <b>21:00 (hora peninsular)</b>, cuando también han cerrado los de Canarias, para no difundir resultados mientras todavía se vota en algún lugar. Hasta entonces solo se ve cuántas mesas tienen foto y cuántas están verificadas. Se pueden subir actas hasta el <b>lunes 30 de noviembre a las 23:59 (hora peninsular)</b>.</p></div>
       <div class="card"><h2>Ninguna foto se borra</h2><p>Si una foto se invalida (no corresponde a la mesa, no se lee, parece manipulada o está repetida), sigue visible, marcada y con el motivo.</p></div>
       <div class="card"><h2>Privacidad</h2><p>No pedimos nombre, correo, teléfono ni ubicación. Guardamos una huella anónima de tu navegador y de tu conexión solo para frenar abusos. Todos los detalles, en la <a href="#privacidad">política de privacidad</a>.</p>
         <p><b>Por qué tapamos los nombres del acta.</b> En el acta firman las personas que han formado la mesa: presidencia, vocales e interventores. Son ciudadanos que han cumplido con su deber, y sus nombres y firmas no hacen falta para comprobar los resultados. Por eso la web tapa automáticamente, antes de subir nada, la columna de la izquierda donde suelen ir; la foto con nombres nunca sale de tu móvil. Para que se tape bien, fotografía el acta entera y de frente. Si alguna foto llegara con nombres a la vista, no cuenta ni se publica hasta que el equipo de revisión los tapa.</p></div>
@@ -552,7 +552,9 @@ const huellaFoto=f=>{ const r=(f.f||[]).find(x=>x.startsWith("retapada:")); retu
 let CFG={abre:null,turnstile_sitekey:"",zonas_difuminado:[]}; let PROVS=[]; const cacheJSON={};
 // Con «fresh», el navegador pregunta siempre al servidor en vez de usar una copia guardada (las cifras cambian cada minuto)
 async function getJSON(u,{fresh}={}){ if(!fresh&&cacheJSON[u]) return cacheJSON[u]; const r=await fetch(u,fresh?{cache:"no-cache"}:undefined);if(!r.ok) throw new Error(u+" "+r.status); const d=await r.json(); cacheJSON[u]=d; return d; }
-const abierto=()=>CFG.modo_pruebas || (CFG.abre && Date.now()>=Date.parse(CFG.abre));
+// Fin del plazo para subir actas (lunes 30 a las 23:59): después, el formulario queda solo para practicar
+const plazoTerminado=()=>!CFG.modo_pruebas&&!!CFG.cierra&&Date.now()>=Date.parse(CFG.cierra);
+const abierto=()=>(CFG.modo_pruebas || (CFG.abre && Date.now()>=Date.parse(CFG.abre))) && !plazoTerminado();
 const disp=(()=>{ try{ let d=localStorage.getItem("rc-disp"); if(!d){ d=crypto.randomUUID(); localStorage.setItem("rc-disp",d); } return d; }catch(e){ return "sin-almacenamiento"; } })();
 const nombreProv=p=>(PROVS.find(x=>x.prov===p)||{}).nombre||p;
 const seccTxt=s=>String(Number(s)).padStart(3,"0");
@@ -600,18 +602,23 @@ const FASES={
   envio:{tit:"Ya han cerrado los colegios. Fotografía el acta de tu mesa.",
     txt:"En cuanto cuelguen el acta en la puerta, hazle una foto entera y de frente y súbela. Suele estar entre las 21:00 y las 22:30.",
     nota:"Las cifras y las fotos se publican a partir de las 21:00 (hora peninsular), cuando cierran los colegios de Canarias. Hasta entonces, el mapa solo muestra cuántas mesas hay verificadas.",
-    estado:"Envíos abiertos · las cifras se publican a las 21:00", enviar:"Enviar el acta de mi mesa", grande:true, ver:["cifras","mapa","colegio","pasos"]},
+    estado:"Envíos abiertos hasta el lunes 30, 23:59 · cifras a las 21:00", enviar:"Enviar el acta de mi mesa", grande:true, ver:["cifras","mapa","colegio","pasos"]},
   directo:{tit:"En directo: el recuento, comprobado mesa a mesa.",
     txt:"¿Tienes delante el acta de tu mesa? Súbela. ¿Quieres ver cómo va? Entra en el mapa y busca tu municipio: si tu barrio sale en gris, sus colegios aún esperan a alguien.",
-    estado:"En directo · envíos abiertos", enviar:"Enviar el acta de mi mesa", grande:true, ver:["cifras","mapa","colegio"]},
+    estado:"En directo · envíos abiertos hasta el lunes 30, 23:59", enviar:"Enviar el acta de mi mesa", grande:true, ver:["cifras","mapa","colegio"]},
   resultados:{tit:"Así va la verificación del recuento, mesa a mesa.",
     txt:"Busca tu municipio en el mapa: cada mesa verificada tiene su acta firmada a la vista. Donde ya hay dato oficial comparable, la web enseña si coincide.",
-    estado:"Envíos abiertos · resultados actualizados cada minuto", enviar:"¿Aún tienes la foto de un acta? Súbela", mapaPrimero:true, ver:["cifras","mapa"]},
+    estado:"Envíos abiertos hasta el lunes 30 a las 23:59", enviar:"¿Aún tienes la foto de un acta? Súbela", mapaPrimero:true, ver:["cifras","mapa"]},
+  // fin: terminado el plazo para subir actas, solo se consultan los resultados
+  fin:{tit:"Así quedó la verificación del recuento, mesa a mesa.",
+    txt:"Busca tu municipio en el mapa: cada mesa verificada tiene su acta firmada a la vista. Donde ya hay dato oficial comparable, la web enseña si coincide.",
+    estado:"Envíos cerrados · el plazo terminó el lunes 30 a las 23:59", enviar:"", sinEnviar:true, mapaPrimero:true, ver:["cifras","mapa"]},
 };
 function faseActual(){
   if(CFG.modo_pruebas){ const f=new URLSearchParams(location.search).get("fase"); if(FASES[f]) return f; if(!f) return "directo"; }
   if(!CFG.abre) return "previa";
   const t=Date.now(), abre=Date.parse(CFG.abre), H=3600000, totales=CFG.totales_desde?Date.parse(CFG.totales_desde):abre+H;
+  if(plazoTerminado()) return "fin";
   return t<abre-11*H?"previa":t<abre?"votacion":t<totales?"envio":t<abre+5*H?"directo":"resultados";
 }
 let fasePrev=null;
@@ -627,6 +634,7 @@ function pintarFase(clave){ const f=clave.replace("+",""), F={...FASES[f],...(cl
   ["tabApuntar","menuApuntar"].forEach(id=>$(id).classList.toggle("hide",!apuntarseAbierto())); menuNav();
   const be=$("bEnviar"), bm=$("bMapa"); be.textContent=F.enviar; be.style.cssText=F.grande?"font-size:18px; padding:15px 22px":"";
   be.classList.toggle("primary",!F.mapaPrimero&&!apunta); bm.classList.toggle("primary",!!F.mapaPrimero);
+  be.classList.toggle("hide",!!F.sinEnviar);
   if(F.mapaPrimero) bm.after(be); else be.after(bm);          // el botón principal, siempre primero
   bm.textContent=F.mapaPrimero?"Ver el mapa y las mesas":"Ver el mapa";
   if(v("cifras")) cifrasInicio(); if(v("apuntados")) cifrasApuntados(); }
@@ -639,6 +647,7 @@ setInterval(()=>{ if(VISTA!=="inicio"&&VISTA!==null&&VISTA!=="") return; const F
 
 function tick(){
   const ab=abierto(), f=faseActual(); $("practicaBanner").classList.toggle("hide",ab);
+  if(plazoTerminado()&&!$("practicaBanner").dataset.fin){ $("practicaBanner").dataset.fin="1"; $("practicaBanner").innerHTML="<b>Envíos cerrados.</b> El plazo para subir actas terminó el lunes 30 de noviembre a las 23:59 (hora peninsular). Puedes probar el formulario, pero ya no se envía nada."; }
   const clave=f+(FASES[f].apuntar&&portadaApuntar()&&apuntarseAbierto()?"+":"");
   if(clave!==fasePrev){ fasePrev=clave; pintarFase(clave); }
   const eg=$("estadoGlobal"); eg.classList.toggle("abierto",ab);
@@ -903,7 +912,7 @@ async function pase(cual,espera=12000){ if(!CFG.turnstile_sitekey) return null; 
 
 // ---------- envío ----------
 let ENVIANDO=false;
-const ERRORES={cerrado:"Los envíos aún no están abiertos.",verificacion:"No se ha podido completar la verificación antirrobots. Espera unos segundos y vuelve a pulsar Enviar (no hace falta recargar la página).",duplicada:"Esta foto ya se había enviado.",
+const ERRORES={cerrado:"Los envíos aún no están abiertos.",plazo_terminado:"El plazo para subir actas terminó el lunes 30 de noviembre a las 23:59 (hora peninsular).",verificacion:"No se ha podido completar la verificación antirrobots. Espera unos segundos y vuelve a pulsar Enviar (no hace falta recargar la página).",duplicada:"Esta foto ya se había enviado.",
   demasiados_envios:"Demasiados envíos seguidos desde tu conexión. Espera unos minutos.",mesa_desconocida:"No reconocemos esa mesa. Revisa los datos de la cabecera del acta.",cifras_incompletas:"Faltan cifras.",tamano_foto:"La foto es demasiado grande o pequeña. Prueba a hacerla de nuevo.",no_cuadra:"Las cuentas no cuadran. Revisa las cifras. Si están bien copiadas, puede que haya un error en el propio acta: coméntaselo a la presidencia de la mesa.",formato_foto:"No se ha podido leer la foto. Hazla de nuevo."};
 $("btnEnviar").addEventListener("click",async()=>{
   const {listo,m,c}=comprobar(); if(!listo) return; ENVIANDO=true; validar(); $("resultado").innerHTML='<span class="spinner"></span> Preparando la foto…';
