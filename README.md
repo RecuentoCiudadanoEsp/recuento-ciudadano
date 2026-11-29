@@ -158,6 +158,13 @@ versión verificada) o cuando la has validado tú. Las de mesas pendientes, en c
 ficha aparece el envío con sus cifras y el aviso "se publicará cuando otra persona envíe la misma acta". Así nadie puede
 publicar una imagen cualquiera subiéndola una vez. Tú las ves todas en el panel.
 
+**Foto de la galería (`GALERIA`).** Normalmente el botón del formulario abre directamente la cámara del móvil. Con
+`GALERIA = "1"` aparece además el botón «¿Ya tienes la foto hecha? Súbela desde la galería», para quien hizo la foto y
+no la envió en el momento. Esos envíos llevan la marca «galeria» (visible en la ficha de la mesa y en el panel) y cuentan
+igual que los demás. La web pide subir solo fotos propias: una misma foto reenviada a otra persona y subida dos veces no
+sería una comprobación independiente. Está encendido en las dos versiones; para apagarlo basta poner `"0"` en
+`wrangler.toml` y publicar.
+
 **Tamaño de la foto.** La web reduce cada foto a 1600 px de ancho (y como mucho el doble de alto). El servidor lee el
 tamaño en la cabecera del archivo antes de abrir la imagen y rechaza las de más de 6 megapíxeles o 4000 px de lado:
 abrir una imagen enorme gastaría más memoria de la que tiene y harían fallar a la vez los envíos de otras personas. Los

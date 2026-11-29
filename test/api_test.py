@@ -49,7 +49,7 @@ def multipart(campos):
         out.write(b"\r\n")
     out.write(f"--{bnd}--\r\n".encode()); return out.getvalue(), bnd
 
-def post_envio(cifras, variante=0, disp=None, ip="1.1.1.1", mesa="12-002-01-001-U", sin_tapar=False, lectura="auto", imagen=None, dhash=None):
+def post_envio(cifras, variante=0, disp=None, ip="1.1.1.1", mesa="12-002-01-001-U", sin_tapar=False, lectura="auto", imagen=None, dhash=None, origen=None):
     img = ImageOps.exif_transpose(Image.open(imagen or ACTA)).convert("RGB")
     if variante: img = img.rotate(variante * 0.3, expand=False, fillcolor="white")   # foto distinta => huella distinta
     if not sin_tapar: img = tapar(img)
@@ -57,6 +57,7 @@ def post_envio(cifras, variante=0, disp=None, ip="1.1.1.1", mesa="12-002-01-001-
     foto = jpeg(img, 1600, 80, lectura); mini = jpeg(img, 480, 65)
     datos = {"mesa_id": mesa, "cifras": cifras, "hash": hashlib.sha256(foto).hexdigest(), "dhash": dhash or f"{variante:016x}",
              "dispositivo": disp or uuid.uuid4().hex, "geo": None, "ts_foto": None}
+    if origen: datos["origen"] = origen
     body, bnd = multipart({"foto": foto, "mini": mini, "datos": json.dumps(datos)})
     req = urllib.request.Request(BASE + "/api/envio", data=body, method="POST",
                                  headers={"content-type": f"multipart/form-data; boundary={bnd}", "cf-connecting-ip": ip})
@@ -527,4 +528,12 @@ if __name__ == "__main__":
     s, d = get("/api/public/decisiones.json"); dc = d["decisiones"][0]
     check("el registro público anota el valor anterior y el nuevo", dc["decision"] == "cifras_corregidas" and dc["mesa_id"] == mcor and "PP 29 → 19" in dc["motivo"] and "PSOE 21 → 31" in dc["motivo"] and dc["motivo"].endswith("Prueba"), dc)
     check("y el registro sigue cuadrando", vr.comprobar(d) == [], vr.comprobar(d)[:3])
+    # ---- Foto elegida de la galería: con GALERIA = "1" lleva la marca «galeria» y cuenta igual; con "0" la marca no se acepta
+    mg = lib[4]; s, cfg = get("/api/config"); gal = cfg.get("galeria") is True
+    check("la configuración dice si se puede subir de la galería", isinstance(cfg.get("galeria"), bool), cfg.get("galeria"))
+    post_envio(cifras_ain(), variante=940, ip="10.95.0.1", mesa=mg, origen="galeria"); post_envio(cifras_ain(), variante=941, ip="10.95.0.2", mesa=mg); cron(); cron()
+    s, q = get("/admin/api/mesa?id=" + mg, admin=True); fl = [e["flags"] for e in q["mesas"][0]["envios"]]
+    check("galería " + ("activada: el envío lleva la marca «galeria»" if gal else "desactivada: la marca se ignora"), sum("galeria" in f for f in fl) == (1 if gal else 0), fl)
+    s, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == mg)
+    check("una foto de la galería cuenta para verificar la mesa", mm["estado"] == "verificada", mm["estado"])
     print("\nRESULTADO:", "todo correcto" if ok else "HAY FALLOS")
