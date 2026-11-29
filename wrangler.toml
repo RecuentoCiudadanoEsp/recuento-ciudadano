@@ -46,6 +46,10 @@ MAX_ENVIOS_DISPOSITIVO_10MIN = "10"
 # (20: quien fotografía un colegio grande puede enviar todas sus mesas sin que vayan a revisión)
 MAX_MESAS_DISPOSITIVO_30MIN = "20"
 DISTANCIA_MAX_METROS = "400"
+# Botón «Subir una foto de la galería» en el paso 2 del formulario ("1" lo muestra, "0" lo oculta). Apagado: solo
+# se puede hacer la foto con la cámara en ese momento. Encendido: también se puede elegir una foto ya hecha. Esos
+# envíos llevan la marca «galeria» (se ve en la ficha y en el panel), que no impide contarlos ni verificarlos.
+GALERIA = "0"
 LECTURA_IA = "1"               # lectura automática de las fotos con Workers AI ("0" para desactivarla)
 MAX_LECTURAS_IP_10MIN = "300"
 FOTOS_LEIDAS_POR_VERSION = "3"   # con 3 fotos leídas iguales en una mesa, las siguientes iguales esperan sin gastar
@@ -129,6 +133,7 @@ MAX_ENVIOS_DISPOSITIVO_10MIN = "10"
 # (20: quien fotografía un colegio grande puede enviar todas sus mesas sin que vayan a revisión)
 MAX_MESAS_DISPOSITIVO_30MIN = "20"
 DISTANCIA_MAX_METROS = "400"
+GALERIA = "1"                  # en pruebas, encendido para poder probarlo (en la pública: "0" hasta que se decida abrirlo)
 LECTURA_IA = "1"               # lectura automática de las fotos con Workers AI ("0" para desactivarla)
 MAX_LECTURAS_IP_10MIN = "1000000"   # en pruebas, sin límite: la prueba de carga sale toda de la misma conexión (en la pública: 300)
 FOTOS_LEIDAS_POR_VERSION = "3"   # con 3 fotos leídas iguales en una mesa, las siguientes iguales esperan sin gastar

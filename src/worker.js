@@ -67,7 +67,7 @@ const ahora = () => Date.now();
 function config(env) {
   let zonas = []; try { zonas = JSON.parse(env.ZONAS_DIFUMINADO || "[]"); } catch {}
   return { nombre: env.NOMBRE || "Recuento Ciudadano", abre: env.ABRE, cierra: env.CIERRA || "", totales_desde: env.TOTALES_DESDE || env.ABRE,
-    turnstile_sitekey: env.TURNSTILE_SITEKEY || "", zonas_difuminado: zonas, modo_pruebas: env.MODO_PRUEBAS === "1", lectura_ia: iaActiva(env),
+    turnstile_sitekey: env.TURNSTILE_SITEKEY || "", zonas_difuminado: zonas, modo_pruebas: env.MODO_PRUEBAS === "1", lectura_ia: iaActiva(env), galeria: env.GALERIA === "1",
     apuntarse_hasta: env.APUNTARSE_HASTA || env.ABRE, ver_apuntados_hasta: env.VER_APUNTADOS_HASTA || "", minutos_entre_apuntados: Number(env.MINUTOS_ENTRE_APUNTADOS || 15),
     minutos_entre_denuncias: Number(env.DENUNCIAS_MINUTOS || 10), denuncias_por_conexion: Number(env.DENUNCIAS_POR_CONEXION || 3) };
 }
@@ -227,6 +227,10 @@ async function recibirEnvio(req, env) {
   // iguales y se descartaban envíos buenos. La misma foto exacta ya se reconoce por su huella completa (arriba), y una
   // copia en otra mesa no basta para verificarla: hacen falta dos navegadores con las mismas cifras, y la foto publicada
   // muestra la cabecera del acta. La huella visual se sigue guardando por si hiciera falta revisar algo después.
+  // Foto elegida de la galería (solo si GALERIA = "1"): se marca para que se sepa en la ficha y en el panel, pero cuenta
+  // igual. Una foto ya hecha puede haber pasado de un móvil a otro (por ejemplo, reenviada por mensajería); por eso la web
+  // pide subir solo fotos propias. Si el botón está apagado, la marca no se acepta.
+  if (d.origen === "galeria" && env.GALERIA === "1") flags.push("galeria");
   if (Number.isFinite(d.ts_foto) && env.MODO_PRUEBAS !== "1" && d.ts_foto < Date.parse(env.ABRE) - 5 * 60 * 1000) flags.push("foto_antes_apertura");
   let geoOk = null, geoDist = null;
   if (d.geo && Number.isFinite(d.geo.lat) && Number.isFinite(d.geo.lon) && mesa.lat != null && mesa.lon != null) {
