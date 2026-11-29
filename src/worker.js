@@ -633,6 +633,7 @@ export async function recalcular(env) {
   if (cambioHora) for (const r of (await env.DB.prepare("SELECT DISTINCT prov FROM consenso").all()).results) provs.add(r.prov);
   for (const prov of provs) await publicarProvincia(env, prov);
   if (provs.size || !resumen) { await publicarResumen(env); await publicarDecisiones(env); }
+  else await refrescarHoraResumen(env);
   return { mesas: pend.length, provincias: [...provs], ms: ahora() - t0 };
 }
 
@@ -649,6 +650,17 @@ async function publicarProvincia(env, prov) {
   const mesas = cons.results.map(c => ({ id: c.mesa_id, municipio: c.municipio, local: c.local, censo: c.censo, estado: c.estado, nueva: c.nueva ? 1 : 0, cifras: visible && c.cifras ? JSON.parse(c.cifras) : null,
     n: c.n_envios, indep: c.n_indep, fotos: porMesa.get(c.mesa_id) || [] }));
   await env.FOTOS.put(`public/prov/${prov}.json`, JSON.stringify({ prov, generado: ahora(), totales_visibles: visible, candidaturas: cands.results, mesas }), { httpMetadata: { contentType: "application/json" } });
+}
+
+// Si en el último minuto no ha cambiado nada, el resumen se reescribe igual pero solo con la hora nueva, para que la web
+// muestre la hora de la última comprobación y no parezca parada. No consulta la base de datos: copia el resumen anterior.
+async function refrescarHoraResumen(env) {
+  const o = await env.FOTOS.get("public/resumen.json");
+  if (!o) return;
+  const datos = await o.json();
+  datos.generado = ahora();
+  await env.FOTOS.put("public/resumen.json", JSON.stringify(datos),
+    { httpMetadata: { contentType: "application/json" }, customMetadata: o.customMetadata || {} });
 }
 
 async function publicarResumen(env) {
