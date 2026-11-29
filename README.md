@@ -146,7 +146,7 @@ la web no deja y el servidor la rechaza.
   verificada; ese envío se ve en la ficha, no cuenta ni se publica su foto, y aparece en la cola del panel
   **Verificadas con otra versión**. Así un envío suelto, por error o a propósito, no quita la verificación a una mesa.
 - **En revisión:** la mesa es nueva ("Mi mesa no aparece") o el envío tiene alertas (foto
-  anterior al cierre, muchas mesas desde el mismo dispositivo —`MAX_MESAS_DISPOSITIVO_30MIN`: a partir de la 9.ª mesa
+  anterior al cierre, muchas mesas desde el mismo dispositivo —`MAX_MESAS_DISPOSITIVO_30MIN`: a partir de la 21.ª mesa
   distinta en media hora—, o la lectura automática dice que no es un acta). No cuenta hasta que lo revises.
   (El servidor aún admite una comprobación de distancia al colegio, `DISTANCIA_MAX_METROS`, pero la lista oficial de
   mesas no trae coordenadas de los colegios y el formulario ya no pide la ubicación, así que no se aplica.)
