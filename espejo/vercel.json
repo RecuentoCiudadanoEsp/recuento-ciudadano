@@ -1,0 +1,3 @@
+{
+  "rewrites": [{ "source": "/:ruta*", "destination": "/api/espejo?__ruta=:ruta*" }]
+}
