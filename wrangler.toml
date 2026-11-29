@@ -77,6 +77,12 @@ ACCESS_EMAIL = ""              # opcional: los correos autorizados ya los define
 [ai]
 binding = "AI"
 
+# Registros del Worker (Workers Logs): se ven en el panel de Cloudflare, en Observability. Sirven para saber qué ha
+# fallado si algo va mal. Si no se pone aquí, cada publicación desde GitHub los volvería a desactivar.
+[observability]
+enabled = true
+head_sampling_rate = 1
+
 
 # ======================================================================== VERSIÓN DE PRUEBAS
 # En Wrangler estas secciones no se heredan de arriba: por eso se repiten enteras.
