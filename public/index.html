@@ -272,7 +272,7 @@ table.comp tr.difiere td{background:var(--warn-soft)}
   <section class="view" id="v-apuntarme">
     <h1>Me apunto a fotografiar las actas de un colegio</h1>
     <p class="meta" style="font-size:15px">Elige el colegio al que irás el domingo cuando cierren y cuelguen las actas (también puede ser otro que no sea el tuyo). No pedimos nombre ni correo. Recibirás un código por si al final no puedes ir.</p>
-    <div class="banner b-warn hide" id="apCerrado" style="margin:12px 0">Ya no se puede apuntar: los colegios han cerrado. Si estás cerca de alguno, <a href="#enviar">fotografía sus actas y súbelas</a>.</div>
+    <div class="banner b-warn hide" id="apCerrado" style="margin:12px 0">Ya no se puede apuntar: los colegios han cerrado. Aquí sigue viéndose a qué colegios dijo que iría alguien. Si cerca tienes uno en el que no se apuntó nadie, acércate a fotografiar sus actas y <a href="#enviar">súbelas</a>.</div>
     <div class="stack">
       <div class="card">
         <h2>Busca el colegio</h2>
@@ -631,7 +631,7 @@ function pintarFase(clave){ const f=clave.replace("+",""), F={...FASES[f],...(cl
   [["inicioLema","lema"],["inicioPorque","porque"],["inicioCuenta","cuenta"],["inicioCifras","cifras"],["bMapa","mapa"],["btnIcs","ics"],["apuntaLinea","apuntados"],["colegioCard","colegio"],["pasosCard","pasos"]].forEach(([id,k])=>$(id).classList.toggle("hide",!v(k)));
   // «Me apunto» va primero mientras se puede reservar (hasta el domingo a las 20:00); después desaparece la pestaña
   const apunta=!!F.apuntar&&apuntarseAbierto(); $("bApuntar").classList.toggle("hide",!apunta);
-  ["tabApuntar","menuApuntar"].forEach(id=>$(id).classList.toggle("hide",!apuntarseAbierto())); menuNav();
+  ["tabApuntar","menuApuntar"].forEach(id=>$(id).classList.toggle("hide",!verApuntados())); menuNav();
   const be=$("bEnviar"), bm=$("bMapa"); be.textContent=F.enviar; be.style.cssText=F.grande?"font-size:18px; padding:15px 22px":"";
   be.classList.toggle("primary",!F.mapaPrimero&&!apunta); bm.classList.toggle("primary",!!F.mapaPrimero);
   be.classList.toggle("hide",!!F.sinEnviar);
@@ -949,6 +949,9 @@ $("btnEnviar").addEventListener("click",async()=>{
 const LISTA_ENTERA=30;          // con hasta 30 colegios en el municipio, la lista sale entera sin buscar
 const MIS_RESERVAS="rc-apuntados";
 const apuntarseAbierto=()=>CFG.modo_pruebas||!CFG.apuntarse_hasta||Date.now()<Date.parse(CFG.apuntarse_hasta);
+// Tras cerrar las reservas, la sección se puede seguir consultando un rato (sin poder apuntarse), para ver qué colegios
+// no tenían a nadie y acercarse a fotografiar sus actas
+const verApuntados=()=>apuntarseAbierto()||(!!CFG.ver_apuntados_hasta&&Date.now()<Date.parse(CFG.ver_apuntados_hasta));
 let AP={prov:null,col:null,cuentas:{},elegido:null};
 const personas=n=>`${fmt(n)} persona${n===1?"":"s"}`;
 const cargarColegios=p=>getJSON(`/data/colegios/${p}.json`);
@@ -1020,7 +1023,7 @@ function verColegio(id,desplazar){ const mu=id.split("-")[1], l=AP.col?AP.col.mu
   AP.elegido=id; pintarColegios(); const n=AP.cuentas[id]||0, ab=apuntarseAbierto();
   $("apColegio").classList.remove("hide"); $("apColNom").textContent=c[1]; renderTs(TS.apuntar);   // el widget, ya visible
   $("apColDir").textContent=`${c[2]} · ${natural(AP.nombres[mu]||"")} · ${c[3]} mesa${c[3]===1?"":"s"} (secciones ${c[4].map(x=>Number(x.slice(0,2))+"-"+x.slice(3)).join(", ")})`;
-  $("apColN").innerHTML=n?`<b class="ap1">👤 ${personas(n)} ${n===1?"se ha sumado":"se han sumado"}</b> a fotografiar sus actas.`:`<b>Aún no va nadie.</b> Si te apuntas, serás la primera persona.`;
+  $("apColN").innerHTML=n?`<b class="ap1">👤 ${personas(n)} ${n===1?"se ha sumado":"se han sumado"}</b> a fotografiar sus actas.`:(ab?`<b>Aún no va nadie.</b> Si te apuntas, serás la primera persona.`:`<b>No se apuntó nadie a este colegio.</b> Si te pilla cerca, acércate a fotografiar sus actas.`);
   const mia=misReservas().find(r=>r.colegio===id);
   $("btnApuntar").classList.toggle("hide",!ab||!!mia); $("apResultado").innerHTML=mia?`<div class="banner b-ok">Ya te habías apuntado a este colegio con el código <b class="mono">${mia.codigo}</b>.</div>`:"";
   pintarCerca(id,false);

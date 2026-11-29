@@ -68,7 +68,7 @@ function config(env) {
   let zonas = []; try { zonas = JSON.parse(env.ZONAS_DIFUMINADO || "[]"); } catch {}
   return { nombre: env.NOMBRE || "Recuento Ciudadano", abre: env.ABRE, cierra: env.CIERRA || "", totales_desde: env.TOTALES_DESDE || env.ABRE,
     turnstile_sitekey: env.TURNSTILE_SITEKEY || "", zonas_difuminado: zonas, modo_pruebas: env.MODO_PRUEBAS === "1", lectura_ia: iaActiva(env),
-    apuntarse_hasta: env.APUNTARSE_HASTA || env.ABRE, minutos_entre_apuntados: Number(env.MINUTOS_ENTRE_APUNTADOS || 15),
+    apuntarse_hasta: env.APUNTARSE_HASTA || env.ABRE, ver_apuntados_hasta: env.VER_APUNTADOS_HASTA || "", minutos_entre_apuntados: Number(env.MINUTOS_ENTRE_APUNTADOS || 15),
     minutos_entre_denuncias: Number(env.DENUNCIAS_MINUTOS || 10), denuncias_por_conexion: Number(env.DENUNCIAS_POR_CONEXION || 3) };
 }
 // Los envíos se aceptan desde ABRE (cierre de los colegios) hasta CIERRA (fin del plazo para subir actas).
