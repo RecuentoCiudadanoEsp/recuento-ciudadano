@@ -508,6 +508,10 @@ async function servirPublico(req, env, ctx, nombre) {
 // ---------------------------------------------------------------- consenso
 // La lectura automática de la foto de un envío ve exactamente las cifras que se enviaron (votantes, nulos, blanco y todas
 // las candidaturas), y lo leído cuadra. Sirve para dar peso a una versión distinta que solo ha enviado una persona.
+// El recálculo solo necesita de la lectura automática los campos que usa iaRespalda (si es un acta, si cuadra y las cifras).
+// Se quitan en la propia base los que pesan y no hacen falta aquí (fiabilidad, modelo, uso y respuesta en bruto),
+// para que el recálculo de muchas mesas no se alargue. Si la lectura guardada no es un JSON válido, se trae tal cual.
+const IA_RECALCULO = "CASE WHEN json_valid(ia) THEN json_remove(ia, '$.fiab', '$.bruto', '$.uso', '$.modelo') ELSE ia END";
 export function iaRespalda(e) {
   let l, c; try { l = typeof e.ia === "string" ? JSON.parse(e.ia) : e.ia; c = typeof e.cifras === "string" ? JSON.parse(e.cifras) : e.cifras; } catch { return false; }
   if (!l || !c || !c.cand || l.es_acta === false || l.no_cuadra !== false || !l.cand) return false;
@@ -602,7 +606,7 @@ export async function recalcular(env) {
   const provs = new Set(pend.map(p => p.prov));
   for (let i = 0; i < pend.length; i += 100) {
     const lote = pend.slice(i, i + 100); const ids = lote.map(p => p.mesa_id);
-    const envs = (await env.DB.prepare(`SELECT hash, mesa_id, cifras, firma, cuadra, dispositivo, ip_hash, ts, estado, flags, denuncias, ia_estado, ia FROM envios WHERE mesa_id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all()).results;
+    const envs = (await env.DB.prepare(`SELECT hash, mesa_id, cifras, firma, cuadra, dispositivo, ip_hash, ts, estado, flags, denuncias, ia_estado, ${IA_RECALCULO} AS ia FROM envios WHERE mesa_id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all()).results;
     const porMesa = new Map(); for (const e of envs) { if (!porMesa.has(e.mesa_id)) porMesa.set(e.mesa_id, []); porMesa.get(e.mesa_id).push(e); }
     const stmts = [];
     for (const p of lote) {
