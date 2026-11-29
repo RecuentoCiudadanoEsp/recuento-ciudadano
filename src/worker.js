@@ -750,6 +750,32 @@ async function admin(req, env, url) {
     sql += " GROUP BY m.id ORDER BY t LIMIT 30";
     return json({ mesas: await conEnvios(env, (await env.DB.prepare(sql).bind(...args).all()).results) });
   }
+  if (p === "cola" && req.method === "GET" && url.searchParams.get("estado") === "sin_publicar") {
+    // Fotos con las cifras validadas a mano cuya imagen aún no se publica: la lectura automática no la ha leído, la ha
+    // marcado, tiene algún aviso de la imagen o denuncias. No salen en las otras colas de fotos (que solo miran fotos sin
+    // decidir), así que aquí se pueden aprobar o retirar. Las más recientes primero.
+    const prov = url.searchParams.get("prov"); const args = [];
+    let sql = `SELECT m.id AS mesa_id, m.prov, m.muni, m.municipio, m.censo, m.local, m.nueva, c.estado, c.cifras, c.n_envios, c.n_indep, MAX(e.ts) AS t
+      FROM envios e JOIN mesas m ON m.id = e.mesa_id LEFT JOIN consenso c ON c.mesa_id = m.id
+      WHERE e.estado = 'valida' AND e.publica = 0 AND e.flags NOT LIKE '%foto_aprobada%'`;
+    if (prov) { sql += " AND e.prov = ?"; args.push(prov); }
+    sql += " GROUP BY m.id ORDER BY t DESC LIMIT 40";
+    return json({ mesas: await conEnvios(env, (await env.DB.prepare(sql).bind(...args).all()).results) });
+  }
+  if (p === "cola" && req.method === "GET" && url.searchParams.get("estado") === "invalidadas") {
+    // Fotos invalidadas o retiradas, de la más reciente a la más antigua, con filtro por motivo. Los motivos «Otro: …»
+    // se agrupan como «Otro». Devuelve también cuántas hay de cada motivo para el desplegable del panel.
+    const prov = url.searchParams.get("prov"), motivo = url.searchParams.get("motivo") || "";
+    const grupo = "CASE WHEN e.motivo LIKE 'Otro:%' THEN 'Otro' ELSE COALESCE(e.motivo, '(sin motivo)') END";
+    const filtros = ["e.estado = 'invalida'"], args = [];
+    if (prov) { filtros.push("e.prov = ?"); args.push(prov); }
+    const motivos = (await env.DB.prepare(`SELECT ${grupo} AS motivo, COUNT(*) AS n FROM envios e WHERE ${filtros.join(" AND ")} GROUP BY 1 ORDER BY n DESC`).bind(...args).all()).results;
+    if (motivo) { filtros.push(`${grupo} = ?`); args.push(motivo); }
+    const r = await env.DB.prepare(`SELECT m.id AS mesa_id, m.prov, m.muni, m.municipio, m.censo, m.local, m.nueva, c.estado, c.cifras, c.n_envios, c.n_indep, MAX(e.ts) AS t
+      FROM envios e JOIN mesas m ON m.id = e.mesa_id LEFT JOIN consenso c ON c.mesa_id = m.id
+      WHERE ${filtros.join(" AND ")} GROUP BY m.id ORDER BY t DESC LIMIT 60`).bind(...args).all();
+    return json({ mesas: await conEnvios(env, r.results), motivos });
+  }
   if (p === "cola" && req.method === "GET" && url.searchParams.get("estado") === "sin_leer") {
     // Fotos de mesas ya verificadas que se publicarían, pero que la lectura automática aún no ha podido leer (está
     // saturada, ha fallado varias veces o se ha llegado al tope). Se pueden aprobar a mano; cuando la lectura automática
