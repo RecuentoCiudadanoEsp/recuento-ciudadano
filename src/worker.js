@@ -504,7 +504,7 @@ async function servirPublico(req, env, ctx, nombre) {
     const o = await env.FOTOS.get(`public/${nombre}.json`);
     if (!o) return json(nombre === "resumen" ? { generado: null, provincias: [], nacional: null } : nombre === "decisiones" ? { decisiones: [] }
       : nombre === "apuntados" ? { generado: null, personas: 0, colegios: 0, provincias: {} } : nombre.startsWith("apuntados/") ? { prov: nombre.slice(10), colegios: {} }
-      : nombre.startsWith("oficial/") ? { prov: nombre.slice(8), municipios: {}, mesas: {} } : { mesas: [] }, 200);
+      : nombre.startsWith("oficial/") ? { prov: nombre.slice(8), municipios: {}, secciones: {}, mesas: {} } : { mesas: [] }, 200);
     return new Response(o.body, { headers: JSONH });
   });
 }
@@ -1029,16 +1029,16 @@ async function admin(req, env, url) {
     const limpio = limpiarOficial(String(b.prov), b.datos);
     if (limpio.error) return json(limpio, 400);
     await env.FOTOS.put(`public/oficial/${b.prov}.json`, JSON.stringify(limpio), { httpMetadata: { contentType: "application/json" } });
-    return json({ ok: true, municipios: Object.keys(limpio.municipios).length, mesas: Object.keys(limpio.mesas).length });
+    return json({ ok: true, municipios: Object.keys(limpio.municipios).length, secciones: Object.keys(limpio.secciones).length, mesas: Object.keys(limpio.mesas).length });
   }
   if (p === "oficial_demo" && req.method === "POST") {
     // Inventa un «dato oficial» a partir de las actas verificadas, con algunas diferencias, para ver la comparación. Solo en pruebas.
     if (env.MODO_PRUEBAS !== "1") return json({ error: "solo_en_modo_pruebas" }, 403);
     const b = await req.json().catch(() => ({}));
-    if (!/^\d\d$/.test(String(b.prov || "")) || !["municipio", "mesa"].includes(b.nivel)) return json({ error: "parametros" }, 400);
+    if (!/^\d\d$/.test(String(b.prov || "")) || !["municipio", "seccion", "mesa"].includes(b.nivel)) return json({ error: "parametros" }, 400);
     const datos = await oficialDemo(env, String(b.prov), b.nivel);
     await env.FOTOS.put(`public/oficial/${b.prov}.json`, JSON.stringify(datos), { httpMetadata: { contentType: "application/json" } });
-    return json({ ok: true, municipios: Object.keys(datos.municipios).length, mesas: Object.keys(datos.mesas).length });
+    return json({ ok: true, municipios: Object.keys(datos.municipios).length, secciones: Object.keys(datos.secciones || {}).length, mesas: Object.keys(datos.mesas).length });
   }
   if (p === "vaciar_pruebas" && req.method === "POST") {
     // Borra todos los envíos, fotos y JSON públicos de las pruebas. Solo funciona con MODO_PRUEBAS = "1".
@@ -1075,7 +1075,10 @@ async function admin(req, env, url) {
 // Formato (uno por provincia, en R2: public/oficial/PP.json):
 //   { prov, tipo: "provisional" | "definitivo", fuente, actualizado,
 //     municipios: { "079": { escrutado, votantes, nulos, blanco, cand: { C02: 123, ... } } },
+//     secciones:  { "079-01-001": { votantes, nulos, blanco, cand: {...} } },   (municipio-distrito-sección)
 //     mesas:      { "28-079-01-001-A": { votantes, nulos, blanco, cand: {...} } } }
+// «secciones» es opcional: resultados provisionales por mesa sumados por sección censal, cuando aún no hay
+// ficheros públicos por mesa. Sirve para comparar las secciones de una sola mesa y las que tienen todas verificadas.
 // Los códigos de candidatura son los de la web (C01, C02…). Si una candidatura oficial no se ha podido emparejar,
 // va con su sigla precedida de «?». «escrutado» es el porcentaje de mesas escrutadas del municipio (0 a 100).
 const entero = (v) => v == null ? null : (Number.isInteger(v) && v >= 0 && v < 10_000_000 ? v : undefined);
@@ -1092,8 +1095,9 @@ function cifrasOficiales(x) {
 function limpiarOficial(prov, d) {
   if (!d || typeof d !== "object") return { error: "datos" };
   if (!["provisional", "definitivo"].includes(d.tipo)) return { error: "tipo" };
-  const out = { prov, tipo: d.tipo, fuente: String(d.fuente || "Ministerio del Interior").slice(0, 200), actualizado: String(d.actualizado || new Date().toISOString()).slice(0, 40), municipios: {}, mesas: {} };
+  const out = { prov, tipo: d.tipo, fuente: String(d.fuente || "Ministerio del Interior").slice(0, 200), actualizado: String(d.actualizado || new Date().toISOString()).slice(0, 40), municipios: {}, secciones: {}, mesas: {} };
   for (const [k, v] of Object.entries(d.municipios || {})) { if (!/^\d{3}$/.test(k)) return { error: "municipio", clave: k }; const c = cifrasOficiales(v); if (!c) return { error: "cifras", clave: k }; out.municipios[k] = c; }
+  for (const [k, v] of Object.entries(d.secciones || {})) { if (!/^\d{3}-\d{2}-\d{3,4}$/.test(k)) return { error: "seccion", clave: k }; const c = cifrasOficiales(v); if (!c) return { error: "cifras", clave: k }; out.secciones[k] = c; }
   for (const [k, v] of Object.entries(d.mesas || {})) { if (!RE_MESA.test(k) || k.slice(0, 2) !== prov) return { error: "mesa", clave: k }; const c = cifrasOficiales(v); if (!c) return { error: "cifras", clave: k }; out.mesas[k] = c; }
   return out;
 }
@@ -1102,6 +1106,10 @@ async function oficialDemo(env, prov, nivel) {
   // para que en pruebas se vean tanto coincidencias como diferencias.
   const rs = (await env.DB.prepare("SELECT mesa_id, cifras FROM consenso WHERE prov = ? AND estado IN ('verificada','validada') AND cifras IS NOT NULL").bind(prov).all()).results;
   const total = new Map((await env.DB.prepare("SELECT muni, COUNT(*) AS n FROM mesas WHERE prov = ? AND COALESCE(de_usuario, 0) = 0 GROUP BY muni").bind(prov).all()).results.map(r => [r.muni, r.n]));
+  const totalSecc = new Map();
+  for (const r of (await env.DB.prepare("SELECT id FROM mesas WHERE prov = ? AND COALESCE(de_usuario, 0) = 0").bind(prov).all()).results) {
+    const k = r.id.split("-").slice(1, 4).join("-"); totalSecc.set(k, (totalSecc.get(k) || 0) + 1);
+  }
   const mesas = {};
   for (const r of rs) {
     const c = JSON.parse(r.cifras); const o = { votantes: c.votantes, nulos: c.nulos, blanco: c.blanco, cand: { ...c.cand } };
@@ -1120,8 +1128,19 @@ async function oficialDemo(env, prov, nivel) {
       if (lista.length === (total.get(k) || 0)) municipios[k] = s;
     }
   }
+  // Por sección: solo las secciones con todas sus mesas verificadas (como en un dato real, la suma de sus mesas)
+  const secciones = {};
+  if (nivel === "seccion") {
+    const por = {}; for (const [id, o] of Object.entries(mesas)) { const k = id.split("-").slice(1, 4).join("-"); (por[k] = por[k] || []).push(o); }
+    for (const [k, lista] of Object.entries(por)) {
+      if (lista.length !== (totalSecc.get(k) || 0)) continue;
+      const s = { votantes: 0, nulos: 0, blanco: 0, cand: {} };
+      for (const o of lista) { s.votantes += o.votantes || 0; s.nulos += o.nulos || 0; s.blanco += o.blanco || 0; for (const [c, v] of Object.entries(o.cand)) s.cand[c] = (s.cand[c] || 0) + (v || 0); }
+      secciones[k] = s;
+    }
+  }
   return { prov, tipo: nivel === "mesa" ? "definitivo" : "provisional", fuente: "DATOS INVENTADOS para la versión de pruebas", actualizado: new Date().toISOString(),
-    municipios, mesas: nivel === "mesa" ? mesas : {} };
+    municipios, secciones, mesas: nivel === "mesa" ? mesas : {} };
 }
 async function conEnvios(env, mesas) {
   if (!mesas.length) return [];
