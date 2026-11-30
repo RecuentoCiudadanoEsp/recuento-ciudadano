@@ -1,5 +1,5 @@
 # Prueba de extremo a extremo contra el Worker local (wrangler dev en :8787, MODO_PRUEBAS=1)
-import hashlib, io, json, sys, urllib.request, uuid
+import hashlib, io, json, sys, time, urllib.request, uuid
 from PIL import Image, ImageOps, ImageDraw
 ZONA = (0, 0.27, 0.29, 0.7)   # misma zona que ZONAS_DIFUMINADO: la web la tapa siempre antes de subir
 
@@ -336,6 +336,13 @@ if __name__ == "__main__":
     s, r = get("/api/public/oficial/12.json")
     check("y se publica tal cual, sin campos desconocidos", s == 200 and r["mesas"]["12-002-01-001-U"]["cand"] == {"C01": 50} and r["municipios"]["002"]["cand"]["?OTRA"] == 3 and "extra" not in r, r)
     s, r = get("/admin/api/oficial", method="POST", body={"prov": "12", "datos": bueno}); check("sin contraseña no se puede cargar", s in (401, 403), s)
+    malo = {"tipo": "provisional", "secciones": {"002-01": {"votantes": 1, "nulos": 0, "blanco": 0, "cand": {}}}}
+    s, r = get("/admin/api/oficial", admin=True, method="POST", body={"prov": "12", "datos": malo}); check("no admite claves de sección mal escritas", s == 400 and r.get("error") == "seccion", r)
+    con_secc = {"tipo": "provisional", "fuente": "prueba", "secciones": {"002-01-001": {"votantes": 100, "nulos": 1, "blanco": 2, "cand": {"C01": 97}}}}
+    s, r = get("/admin/api/oficial", admin=True, method="POST", body={"prov": "12", "datos": con_secc}); check("carga el dato oficial por sección", s == 200 and r.get("secciones") == 1, r)
+    time.sleep(1.5)  # el JSON público tiene 1 s de caché en modo pruebas
+    s, r = get("/api/public/oficial/12.json"); check("y se publica la sección", s == 200 and r["secciones"]["002-01-001"]["cand"] == {"C01": 97}, r)
+    s, r = get("/admin/api/oficial", admin=True, method="POST", body={"prov": "12", "datos": bueno}); check("se puede volver a cargar el dato anterior", s == 200, r)
     # ---- Ninguna foto se publica sin lectura automática. Si el servicio está saturado, la foto espera sin gastar intentos;
     #      si el modelo contesta algo ilegible, se reintenta hasta 6 veces y después queda para la revisión manual
     mesas_f = [m[0] for m in json.load(open("public/data/mesas/12.json"))["mesas"] if not m[0].startswith("12-002-")][60:63]

@@ -362,8 +362,8 @@ $("btnApDemo").onclick=async()=>{ if(prompt("Esto apunta personas INVENTADAS a c
     const r=await api("apuntados_demo",{method:"POST",body:JSON.stringify({confirmar:"RELLENAR",prov:p,fraccion:0.3,publicar:i===52})});
     if(!r.ok){ alertar(r.error==="solo_en_modo_pruebas"?"Solo se puede con MODO_PRUEBAS activado.":"Error en la provincia "+p+": "+(r.error||"")); return; } n+=r.personas; }
   alertar(`Listo: ${n} personas inventadas apuntadas.`); };
-$("btnOfiDemo").onclick=async()=>{ const n=(prompt("Inventa un «dato oficial» a partir de las actas verificadas (solo en modo pruebas), con algunas diferencias. Escribe MUNICIPIO para simular la noche electoral o MESA para simular el escrutinio definitivo:")||"").trim().toLowerCase();
-  if(!["municipio","mesa"].includes(n)) return;
+$("btnOfiDemo").onclick=async()=>{ const n=(prompt("Inventa un «dato oficial» a partir de las actas verificadas (solo en modo pruebas), con algunas diferencias. Escribe MUNICIPIO para simular la noche electoral, SECCION para simular el dato provisional por sección o MESA para simular el escrutinio definitivo:")||"").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+  if(!["municipio","seccion","mesa"].includes(n)) return;
   for(let i=1;i<=52;i++){ const p=String(i).padStart(2,"0"); alertar(`Provincia ${p}…`); const r=await api("oficial_demo",{method:"POST",body:JSON.stringify({prov:p,nivel:n})});
     if(!r.ok){ alertar(r.error==="solo_en_modo_pruebas"?"Solo en modo pruebas.":"Error: "+r.error); return; } }
   alertar("Dato oficial inventado en las 52 provincias."); };

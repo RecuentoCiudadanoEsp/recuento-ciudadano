@@ -354,6 +354,14 @@ publican las cifras (a partir de las 21:00 del día de la votación).
 
 - **Noche electoral.** Interior da resultados provisionales por municipio, no por mesa. Se comparan los
   municipios con una sola mesa y los que tienen todas sus mesas verificadas, si su escrutinio está al 100 %.
+- **Por sección censal.** Mientras no haya ficheros públicos por mesa, se pueden cargar los resultados
+  provisionales por mesa sumados por sección censal. Se comparan mesa a mesa las secciones con una sola mesa
+  (unas 15.000 de las 36.761) y se compara la suma de las secciones que tienen todas sus mesas verificadas.
+  Se convierten con:
+
+      python3 scripts/oficial_desde_secciones.py CARPETA_CON_LOS_PP.json
+
+  (el formato de entrada está explicado al principio del script) y se cargan desde el panel igual que el resto.
 - **Después.** Interior publica el resultado de cada mesa en el área de descargas de Infoelectoral (ZIP «MESA»
   del Congreso). Se convierte con:
 

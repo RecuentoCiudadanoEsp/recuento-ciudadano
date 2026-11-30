@@ -1187,9 +1187,16 @@ async function cargarProv(p,fresh){ const d=await getJSON(`/api/public/prov/${p}
 let MODO_PROV="cobertura", MODO_PANAL="zonas";
 // ---------- comparación con el dato oficial de Interior (public/oficial/PP.json, lo carga el panel)
 const cargarOficial=p=>getJSON(`/api/public/oficial/${p}.json`,{fresh:true}).catch(()=>null);
-// Dato oficial con el que se puede comparar una mesa: el suyo propio o, si su municipio solo tiene esa mesa,
-// el del municipio cuando está escrutado al 100 %.
+// Clave de la sección censal de una mesa en el dato oficial: municipio-distrito-sección («079-01-001»)
+const claveSecc=id=>id.split("-").slice(1,4).join("-");
+// Número de mesas de cada sección en la lista oficial de una provincia (se calcula una vez por lista)
+const CUENTA_SECC=new WeakMap();
+function mesasPorSecc(ref){ let c=CUENTA_SECC.get(ref); if(!c){ c={}; for(const [x] of ref.mesas) c[claveSecc(x)]=(c[claveSecc(x)]||0)+1; CUENTA_SECC.set(ref,c); } return c; }
+// Dato oficial con el que se puede comparar una mesa: el suyo propio; si su sección censal solo tiene esa mesa,
+// el de la sección; y si su municipio solo tiene esa mesa, el del municipio cuando está escrutado al 100 %.
 function oficialMesa(ofi,id,ref){ if(!ofi) return null; if(ofi.mesas&&ofi.mesas[id]) return {o:ofi.mesas[id],nivel:"mesa"};
+  const os=(ofi.secciones||{})[claveSecc(id)];
+  if(os&&ref&&mesasPorSecc(ref)[claveSecc(id)]===1) return {o:os,nivel:"secc1"};
   const k=id.split("-")[1], o=(ofi.municipios||{})[k]; if(!o||o.escrutado<100||!ref) return null;
   const n=ref.mesas.filter(([x])=>x.split("-")[1]===k).length; return n===1?{o,nivel:"muni1"}:null; }
 // Suma las cifras de varias actas (para comparar un municipio entero)
@@ -1212,7 +1219,7 @@ function tablaComparacion(cmp){ return `<div class="tablewrap"><table class="com
     `<td>${f.d==null?"—":f.d?conSigno(f.d):"="}${f.cand&&f.pa!=null&&f.po!=null&&Math.abs(f.po-f.pa)>=0.05?`<div class="meta">${conSigno(Math.round((f.po-f.pa)*10)/10,1)} p.</div>`:""}</td></tr>`).join("")+`</table></div>`; }
 function resumenComparacion(cmp){ return cmp.total?`<div class="banner b-warn" style="margin:8px 0">Hay diferencias: <b>${fmt(cmp.total)} voto${cmp.total===1?"":"s"}</b> en total, en ${cmp.filas.filter(f=>f.d).length} de las ${cmp.filas.length} cifras (resaltadas abajo).</div>`
   :`<div class="banner b-ok" style="margin:8px 0">✓ Todas las cifras coinciden con el dato oficial.</div>`; }
-const fuenteOfi=(ofi,nivel)=>`${nivel==="muni1"?"Este municipio tiene una sola mesa, así que su resultado oficial es el de esta mesa. ":""}${ofi.tipo==="provisional"?"Dato provisional de la noche electoral":"Escrutinio definitivo"} · ${esc(ofi.fuente||"Ministerio del Interior")}${ofi.actualizado?` · ${new Date(ofi.actualizado).toLocaleString("es-ES",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit",timeZone:"Europe/Madrid"})}`:""}`;
+const fuenteOfi=(ofi,nivel)=>`${nivel==="muni1"?"Este municipio tiene una sola mesa, así que su resultado oficial es el de esta mesa. ":nivel==="secc1"?"Esta sección censal tiene una sola mesa, así que su resultado oficial es el de esta mesa. ":""}${ofi.tipo==="provisional"?"Dato provisional de la noche electoral":"Escrutinio definitivo"} · ${esc(ofi.fuente||"Ministerio del Interior")}${ofi.actualizado?` · ${new Date(ofi.actualizado).toLocaleString("es-ES",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit",timeZone:"Europe/Madrid"})}`:""}`;
 async function verProvincia(p,refresco){
   const filtroPrev=refresco?$("fMuni").value:"";
   $("provTit").textContent=natural(nombreProv(p)); if(!refresco) $("tMesas").innerHTML='<tr><td><span class="spinner"></span> Cargando…</td></tr>';
@@ -1245,16 +1252,22 @@ async function verProvincia(p,refresco){
     else $("votosProvCard").classList.add("hide");
     // comparación con el dato oficial: mesas verificadas con dato oficial y municipios enteros verificados
     const cmpItems=[];
-    if(ofi&&(Object.keys(ofi.mesas||{}).length||Object.keys(ofi.municipios||{}).length)){ const cands=d.candidaturas||[]; const verif={};
-      for(const m of d.mesas) if((m.estado==="verificada"||m.estado==="validada")&&m.cifras){ (verif[m.id.split("-")[1]]=verif[m.id.split("-")[1]]||[]).push(m);
+    const haySecc=ofi&&Object.keys(ofi.secciones||{}).length>0;
+    if(ofi&&(Object.keys(ofi.mesas||{}).length||Object.keys(ofi.municipios||{}).length||haySecc)){ const cands=d.candidaturas||[]; const verif={}, verifS={}, totS={};
+      Object.assign(totS,mesasPorSecc(ref));
+      for(const m of d.mesas) if((m.estado==="verificada"||m.estado==="validada")&&m.cifras){ (verif[m.id.split("-")[1]]=verif[m.id.split("-")[1]]||[]).push(m); (verifS[claveSecc(m.id)]=verifS[claveSecc(m.id)]||[]).push(m);
         const om=oficialMesa(ofi,m.id,ref); if(om) cmpItems.push({id:m.id,k:m.id.split("-")[1],cmp:comparar(m.cifras,om.o,cands)}); }
-      for(const [k,lista] of Object.entries(verif)){ const o=(ofi.municipios||{})[k], tot=(M[k]||{}).total||0;
+      // Secciones con varias mesas, todas verificadas: se compara la suma de sus actas con el dato de la sección
+      if(haySecc) for(const [s,lista] of Object.entries(verifS)){ const o=ofi.secciones[s], tot=totS[s]||0;
+        if(o&&tot>1&&lista.length===tot&&!lista.some(m=>ofi.mesas&&ofi.mesas[m.id])) cmpItems.push({k:s.split("-")[0],secc:s,n:tot,cmp:comparar(sumarActas(lista.map(m=>m.cifras)),o,cands)}); }
+      // Municipios enteros verificados (solo si no hay dato por sección, que ya es más detallado)
+      if(!haySecc) for(const [k,lista] of Object.entries(verif)){ const o=(ofi.municipios||{})[k], tot=(M[k]||{}).total||0;
         if(o&&o.escrutado>=100&&tot>1&&lista.length===tot&&!lista.some(m=>ofi.mesas&&ofi.mesas[m.id])) cmpItems.push({k,n:tot,cmp:comparar(sumarActas(lista.map(m=>m.cifras)),o,cands)}); } }
     if(cmpItems.length){ const dif=cmpItems.filter(x=>x.cmp.total).sort((a,b)=>b.cmp.total-a.cmp.total);
-      $("ofiProv").innerHTML=`<p class="meta" style="margin:6px 0">${ofi.tipo==="provisional"?"Con los resultados provisionales de la noche electoral, por municipio: se comparan los municipios con una sola mesa y los que tienen todas sus mesas verificadas.":"Con el escrutinio definitivo de cada mesa."} ${esc(ofi.fuente||"")}</p>
+      $("ofiProv").innerHTML=`<p class="meta" style="margin:6px 0">${ofi.tipo==="provisional"?(haySecc?"Con los resultados provisionales, sumados por sección censal: se comparan las secciones con una sola mesa y las que tienen todas sus mesas verificadas.":"Con los resultados provisionales de la noche electoral, por municipio: se comparan los municipios con una sola mesa y los que tienen todas sus mesas verificadas."):"Con el escrutinio definitivo de cada mesa."} ${esc(ofi.fuente||"")}</p>
         <div class="basicas"><div><b>${fmt(cmpItems.length)}</b><span>comparadas</span></div><div><b>${fmt(cmpItems.length-dif.length)}</b><span>coinciden</span></div><div><b>${fmt(dif.length)}</b><span>con diferencias</span></div></div>`+
         (dif.length?`<p class="meta" style="margin:10px 0 4px">De mayor a menor diferencia (votos que cambian en total):</p><div class="tablewrap"><table>`+dif.slice(0,100).map(x=>{ const q=x.id?partes(x.id):null;
-          return `<tr class="link" ${x.id?`data-id="${x.id}"`:`data-muni="${x.k}"`}><td><b>${esc(natural(nombreMuni(x.k)))}</b><div class="meta" style="font-size:12.5px">${q?`Mesa ${q[4]} · Dto. ${Number(q[2])} · Secc. ${seccTxt(q[3])}`:`Municipio entero · ${fmt(x.n)} mesas`}</div></td><td style="white-space:nowrap">${fmt(x.cmp.total)} voto${x.cmp.total===1?"":"s"} ›</td></tr>`; }).join("")+`</table></div>`+(dif.length>100?`<p class="meta">Se muestran 100 de ${fmt(dif.length)}.</p>`:""):"")+AVISO_OFI;
+          return `<tr class="link" ${x.id?`data-id="${x.id}"`:`data-muni="${x.k}"`}><td><b>${esc(natural(nombreMuni(x.k)))}</b><div class="meta" style="font-size:12.5px">${q?`Mesa ${q[4]} · Dto. ${Number(q[2])} · Secc. ${seccTxt(q[3])}`:x.secc?`Sección entera · Dto. ${Number(x.secc.split("-")[1])} · Secc. ${seccTxt(x.secc.split("-")[2])} · ${fmt(x.n)} mesas`:`Municipio entero · ${fmt(x.n)} mesas`}</div></td><td style="white-space:nowrap">${fmt(x.cmp.total)} voto${x.cmp.total===1?"":"s"} ›</td></tr>`; }).join("")+`</table></div>`+(dif.length>100?`<p class="meta">Se muestran 100 de ${fmt(dif.length)}.</p>`:""):"")+AVISO_OFI;
       $("ofiProv").querySelectorAll("tr[data-id]").forEach(tr=>tr.onclick=()=>location.hash="mesa="+tr.dataset.id);
       $("ofiProv").querySelectorAll("tr[data-muni]").forEach(tr=>tr.onclick=()=>{ $("fMuni").value=tr.dataset.muni; BUSC.fMuni.sync(); $("fMuni").onchange(); $("panalCard").scrollIntoView({behavior:"smooth"}); });
       $("ofiProvCard").classList.remove("hide"); }
