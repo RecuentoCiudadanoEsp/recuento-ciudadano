@@ -7,9 +7,11 @@ BASE = "http://127.0.0.1:8787"
 ADMIN = "token-de-pruebas-1234567890-abcdefghijk"
 ACTA = __import__("os").environ.get("ACTA", "test/acta.jpg")   # foto de un acta real; no se incluye (muestra nombres y firmas)
 
-def tapar(img):
-    im = img.copy(); W, H = im.size; x, y, w, h = ZONA
-    ImageDraw.Draw(im).rectangle([int(x * W), int(y * H), int((x + w) * W), int((y + h) * H)], fill=(43, 43, 43)); return im
+def tapar(img, zonas=None):
+    im = img.copy(); W, H = im.size
+    for x, y, w, h in (zonas or [ZONA]):
+        ImageDraw.Draw(im).rectangle([int(x * W), int(y * H), int((x + w) * W), int((y + h) * H)], fill=(43, 43, 43))
+    return im
 
 def jpeg(img, ancho, q, lectura=None):
     im = img.copy(); im.thumbnail((ancho, ancho * 2)); b = io.BytesIO(); im.save(b, "JPEG", quality=q); d = b.getvalue()
@@ -49,15 +51,16 @@ def multipart(campos):
         out.write(b"\r\n")
     out.write(f"--{bnd}--\r\n".encode()); return out.getvalue(), bnd
 
-def post_envio(cifras, variante=0, disp=None, ip="1.1.1.1", mesa="12-002-01-001-U", sin_tapar=False, lectura="auto", imagen=None, dhash=None, origen=None):
+def post_envio(cifras, variante=0, disp=None, ip="1.1.1.1", mesa="12-002-01-001-U", sin_tapar=False, lectura="auto", imagen=None, dhash=None, origen=None, zonas=None):
     img = ImageOps.exif_transpose(Image.open(imagen or ACTA)).convert("RGB")
     if variante: img = img.rotate(variante * 0.3, expand=False, fillcolor="white")   # foto distinta => huella distinta
-    if not sin_tapar: img = tapar(img)
+    if not sin_tapar: img = tapar(img, zonas)
     if lectura == "auto": lectura = lectura_de(cifras) if cifras.get("cand") and len(cifras["cand"]) == len(cands) else None
     foto = jpeg(img, 1600, 80, lectura); mini = jpeg(img, 480, 65)
     datos = {"mesa_id": mesa, "cifras": cifras, "hash": hashlib.sha256(foto).hexdigest(), "dhash": dhash or f"{variante:016x}",
              "dispositivo": disp or uuid.uuid4().hex, "geo": None, "ts_foto": None}
     if origen: datos["origen"] = origen
+    if zonas: datos["zonas"] = zonas
     body, bnd = multipart({"foto": foto, "mini": mini, "datos": json.dumps(datos)})
     req = urllib.request.Request(BASE + "/api/envio", data=body, method="POST",
                                  headers={"content-type": f"multipart/form-data; boundary={bnd}", "cf-connecting-ip": ip})
@@ -564,6 +567,16 @@ if __name__ == "__main__":
           sum("asistente" in f for f in fl) == (1 if asis else 0) and sum("asistente_sin_reconocer" in f for f in fl) == (1 if asis else 0), fl)
     s, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == ma)
     check("las fotos del asistente cuentan para verificar la mesa", mm["estado"] == "verificada", mm["estado"])
+    # ---- Zona ajustada por el asistente: la columna empieza algo más abajo que la zona fija (no tapa el número de electores)
+    ajustada = [[0, 0.32, 0.27, 0.68], [0, 0.96, 1, 0.04]]; ma2 = lib[6]
+    s, r = post_envio(cifras_ain(), variante=960, ip="10.95.2.1", mesa=ma2, origen="asistente", zonas=ajustada); cron()
+    s2, q = get("/admin/api/mesa?id=" + ma2, admin=True); fl = q["mesas"][0]["envios"][0]["flags"]
+    check("zona ajustada del asistente: " + ("se comprueba esa zona y no va a cuarentena" if asis else "con el asistente apagado se comprueba la fija"),
+          ("nombres_sin_tapar" not in fl) if asis else ("nombres_sin_tapar" in fl), fl)
+    # una zona demasiado pequeña no se acepta: se comprueba la fija (y esa foto no la tapa entera)
+    s, r = post_envio(cifras_ain(), variante=961, ip="10.95.2.2", mesa=ma2, origen="asistente", zonas=[[0, 0.32, 0.05, 0.1]]); cron()
+    s2, q = get("/admin/api/mesa?id=" + ma2, admin=True); fl = [e["flags"] for e in q["mesas"][0]["envios"] if e["hash"] == r.get("hash")][0]
+    check("una zona ajustada demasiado pequeña no se acepta", "nombres_sin_tapar" in fl, fl)
     # ---- Cifras validadas con la foto sin publicar: tienen su propia cola, y al aprobar la foto salen de ella
     msp = [m[0] for m in json.load(open("public/data/mesas/12.json"))["mesas"] if not m[0].startswith("12-002-")][220]
     s, r = post_envio(cifras_ain(), variante=980, ip="10.98.0.1", mesa=msp, sin_tapar=True); hsp = r["hash"]; cron()
