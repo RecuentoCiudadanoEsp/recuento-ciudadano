@@ -91,14 +91,14 @@ async function cargar(){ VISTA={modo:"cola"}; const modo=$("fEstado").value;
   if(modo==="acciones"){ pintarAcciones((await api("acciones?limit=200")).acciones); stats(); return; }
   const q=new URLSearchParams({estado:modo}); if($("fProv").value) q.set("prov",$("fProv").value.padStart(2,"0"));
   $("fMotivo").style.display=modo==="invalidadas"?"":"none"; if(modo==="invalidadas"&&$("fMotivo").value) q.set("motivo",$("fMotivo").value);
-  const resp=await api("cola?"+q), mesas=resp.mesas; if(resp.motivos) rellenarMotivos(resp.motivos); VISTA={modo:"cola",q:q.toString(),ids:new Set(mesas.map(m=>m.mesa_id))}; pintar(mesas, modo); stats(); }
+  const resp=await api("cola?"+q), mesas=resp.mesas; if(resp.motivos) rellenarMotivos(resp.motivos); VISTA={modo:"cola",q:q.toString(),ids:new Set(mesas.map(m=>m.mesa_id))}; pintar(mesas, modo); if(modo==="pendiente") avisoPendientes(); stats(); }
 async function abrirMesa(id){ id=(typeof id==="string"?id:$("fMesa").value).trim().toUpperCase(); if(!id) return; $("fMesa").value=id;
   const r=await api("mesa?id="+encodeURIComponent(id)); if(r.error){ $("cola").innerHTML=`<div class="card meta">No existe la mesa ${esc(id)}.</div>`; return; }
   VISTA={modo:"mesa",id}; pintar(r.mesas,"mesa"); historial(id); stats(); window.scrollTo(0,0); }
 // Cada 30 segundos se actualizan las cifras de arriba y se mira si han entrado mesas nuevas en la cola que se está viendo.
 // La lista no cambia sola, para que nada se mueva mientras se revisa: aparece un aviso con un botón para actualizarla.
 setInterval(async()=>{ if($("app").style.display==="none"||document.visibilityState!=="visible") return;
-  try{ await stats(); if(VISTA.modo!=="cola"||!VISTA.ids) return; const q=VISTA.q;
+  try{ await stats(); if(VISTA.modo!=="cola"||!VISTA.ids||esPendientes()) return; const q=VISTA.q;
     const mesas=(await api("cola?"+q)).mesas; if(VISTA.modo!=="cola"||VISTA.q!==q) return;
     const n=mesas.filter(m=>!VISTA.ids.has(m.mesa_id)).length; let av=$("avisoNuevas");
     if(!n){ if(av) av.remove(); return; }
@@ -107,6 +107,34 @@ setInterval(async()=>{ if($("app").style.display==="none"||document.visibilitySt
     av.innerHTML=`<b>Hay ${n} ${n===1?"mesa nueva":"mesas nuevas"} en esta cola.</b><button class="ok">Actualizar</button>`; av.querySelector("button").onclick=cargar;
   }catch(e){} },30000);
 const recargar=()=>VISTA.modo==="mesa"?abrirMesa(VISTA.id):cargar();
+// ---------- cola de pendientes: sin recargar la lista tras cada decisión ----------
+// Ordenar esta cola es lo más lento del panel: para cada mesa se compara con el dato oficial de su sección y con las demás
+// actas de la provincia. Por eso, en esta cola, al decidir sobre una mesa no se vuelve a cargar la lista entera: la tarjeta
+// se queda reducida a una línea («hecho»), el recálculo se lanza sin esperarlo y la lista se vuelve a ordenar sola cada
+// 4 minutos (o antes, con «Actualizar ahora»).
+const MINUTOS_PENDIENTES=4;
+const esPendientes=()=>VISTA.modo==="cola"&&new URLSearchParams(VISTA.q||"").get("estado")==="pendiente";
+let RECALCULANDO=false, OTRO_RECALCULO=false, PENDIENTES_TS=0;
+async function recalcularDeFondo(){ if(RECALCULANDO){ OTRO_RECALCULO=true; return; } RECALCULANDO=true;
+  try{ do{ OTRO_RECALCULO=false; await api("recalcular",{method:"POST"}); }while(OTRO_RECALCULO); }catch(e){} RECALCULANDO=false; stats().catch(()=>{}); }
+// Se llama después de cada acción. «donde» es un elemento de la tarjeta (el botón pulsado) o el código de la mesa.
+async function despuesDeDecidir(donde){
+  const card=typeof donde==="string"?document.querySelector(`#cola h2 [data-abrir="${CSS.escape(donde)}"]`)?.closest(".card"):donde?.closest?.(".card");
+  if(!esPendientes()||!card){ await api("recalcular",{method:"POST"}); return recargar(); }
+  const id=card.querySelector("h2 [data-abrir]")?.dataset.abrir||"";
+  card.innerHTML=`<div class="row" style="gap:10px;align-items:center"><b class="mono">✓ ${esc(id)}</b><span class="meta">Decisión guardada. Saldrá de la lista en la próxima actualización.</span><a href="#" data-ver>Ver mesa</a></div>`;
+  card.style.opacity=".6"; card.querySelector("[data-ver]").onclick=ev=>{ ev.preventDefault(); abrirMesa(id); };
+  recalcularDeFondo(); }
+function avisoPendientes(){ PENDIENTES_TS=Date.now(); let av=$("avisoPend");
+  if(!av){ av=document.createElement("div"); av.id="avisoPend"; av.className="card meta"; av.style.cssText="position:sticky;top:0;z-index:5;display:flex;gap:10px;align-items:center;flex-wrap:wrap"; }
+  $("cola").prepend(av);
+  av.innerHTML=`<span>Lista ordenada a las ${new Date().toLocaleTimeString("es-ES",{hour:"2-digit",minute:"2-digit"})}. Se vuelve a ordenar sola cada ${MINUTOS_PENDIENTES} minutos.</span><button>Actualizar ahora</button>`;
+  av.querySelector("button").onclick=()=>recargarPendientes(true); }
+// Recarga la cola de pendientes sin mover la página. No se hace mientras está abierta la ventana de tapar o de corregir.
+async function recargarPendientes(forzar){ if(!esPendientes()) return;
+  if(!forzar&&(document.visibilityState!=="visible"||Date.now()-PENDIENTES_TS<MINUTOS_PENDIENTES*60000||document.querySelector("#tpGuardar,#crGuardar"))) return;
+  const y=window.scrollY; await cargar(); window.scrollTo(0,y); }
+setInterval(()=>recargarPendientes(false).catch(()=>{}),20000);
 const esc=t=>String(t??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
 // ---------- registro de decisiones ----------
 const ACCION={valida:"Cifras validadas",invalida:"Invalidada",pendiente:"Decisión deshecha",foto_aprobada:"Foto aprobada",foto_retapada:"Nombres tapados a mano",
@@ -251,23 +279,23 @@ function pintar(mesas, modo){ MESAS_PINTADAS=mesas;
   document.querySelectorAll("img[data-foto]").forEach(async im=>{ try{ const r=await fetch(`/admin/api/foto/${im.dataset.foto}.jpg`,{headers:{authorization:"Bearer "+TOK}}); if(!r.ok) return;
     im.src=URL.createObjectURL(await r.blob()); im.onclick=()=>window.open(im.src,"_blank"); }catch(e){} });
   document.querySelectorAll("datalist[data-prov]").forEach(async d=>{ try{ const r=await api(`mesas_municipio?prov=${d.dataset.prov}&muni=${d.dataset.muni}`); d.innerHTML=r.mesas.map(x=>`<option value="${x.id}">censo ${x.censo??"—"}</option>`).join(""); }catch(e){} });
-  const tras=async()=>{ await api("recalcular",{method:"POST"}); recargar(); };
+  const tras=(b)=>despuesDeDecidir(b);
   enlazarAbrir();
-  document.querySelectorAll("button[data-confirmar]").forEach(b=>b.onclick=async()=>{ b.disabled=true; await api("confirmar_mesa",{method:"POST",body:JSON.stringify({mesa_id:b.dataset.confirmar})}); tras(); });
-  document.querySelectorAll("button[data-resolver]").forEach(b=>b.onclick=async()=>{ b.disabled=true; await api("resolver_mesa",{method:"POST",body:JSON.stringify({mesa_id:b.dataset.resolver,firma:decodeURIComponent(b.dataset.firma)})}); tras(); });
+  document.querySelectorAll("button[data-confirmar]").forEach(b=>b.onclick=async()=>{ b.disabled=true; await api("confirmar_mesa",{method:"POST",body:JSON.stringify({mesa_id:b.dataset.confirmar})}); tras(b); });
+  document.querySelectorAll("button[data-resolver]").forEach(b=>b.onclick=async()=>{ b.disabled=true; await api("resolver_mesa",{method:"POST",body:JSON.stringify({mesa_id:b.dataset.resolver,firma:decodeURIComponent(b.dataset.firma)})}); tras(b); });
   document.querySelectorAll("button[data-leerfoto]").forEach(b=>b.onclick=async()=>{ b.disabled=true; await api("leer_en_espera",{method:"POST",body:JSON.stringify({hash:b.dataset.leerfoto})}); b.textContent="Se leerá en el próximo minuto"; });
   document.querySelectorAll("button[data-leer]").forEach(b=>b.onclick=async()=>{ b.disabled=true; await api("leer_en_espera",{method:"POST",body:JSON.stringify({mesa_id:b.dataset.leer})}); b.textContent="Se leerán en el próximo minuto"; });
   document.querySelectorAll("button[data-tapar]").forEach(b=>b.onclick=()=>abrirTapar(b.dataset.tapar));
   document.querySelectorAll("button[data-corregir]").forEach(b=>b.onclick=()=>{ const m=MESAS_PINTADAS.find(x=>x.mesa_id===b.dataset.mesa); const e=m&&m.envios.find(x=>x.hash===b.dataset.corregir); if(e) abrirCorregir(m,e); });
-  document.querySelectorAll("button[data-aprobar]").forEach(b=>b.onclick=async()=>{ b.disabled=true; await api("aprobar_foto",{method:"POST",body:JSON.stringify({hash:b.dataset.aprobar})}); tras(); });
+  document.querySelectorAll("button[data-aprobar]").forEach(b=>b.onclick=async()=>{ b.disabled=true; await api("aprobar_foto",{method:"POST",body:JSON.stringify({hash:b.dataset.aprobar})}); tras(b); });
   document.querySelectorAll("button[data-reasignar]").forEach(b=>b.onclick=async()=>{ const h=b.dataset.reasignar; const dest=document.querySelector(`input[data-r="${h}"]`).value.trim().toUpperCase(); if(!dest) return;
-    b.disabled=true; const r=await api("reasignar",{method:"POST",body:JSON.stringify({hash:h,mesa_destino:dest})}); if(r.error){ alertar(r.mensaje||r.error); b.disabled=false; return; } tras(); });
+    b.disabled=true; const r=await api("reasignar",{method:"POST",body:JSON.stringify({hash:h,mesa_destino:dest})}); if(r.error){ alertar(r.mensaje||r.error); b.disabled=false; return; } tras(b); });
   document.querySelectorAll("button[data-h]").forEach(b=>b.onclick=async()=>{ const h=b.dataset.h, d=b.dataset.d; const sel=document.querySelector(`select[data-m="${h}"]`);
     let motivo=b.dataset.motivo||(d==="invalida"?(sel?sel.value:""):(d==="valida"?"Revisada a mano":""));
     if(d==="invalida"&&!motivo){ alert("Elige primero el motivo en el desplegable de al lado. Se publica en el registro de decisiones."); if(sel) sel.focus(); return; }
     if(d==="invalida"&&motivo==="Otro"){ const txt=(prompt("Describe el motivo en pocas palabras. Se publica en el registro de decisiones: no escribas nombres ni datos personales.")||"").trim();
       if(!txt) return; motivo="Otro: "+txt.slice(0,150); }
-    b.disabled=true; await api("decision",{method:"POST",body:JSON.stringify({hash:h,decision:d,motivo})}); tras(); });
+    b.disabled=true; await api("decision",{method:"POST",body:JSON.stringify({hash:h,decision:d,motivo})}); tras(b); });
 }
 // ---------- tapar nombres a mano en una foto y aprobarla ----------
 let ZONAS_AUTO=[]; fetch("/api/config").then(r=>r.json()).then(c=>{ ZONAS_AUTO=c.zonas_difuminado||[]; }).catch(()=>{});
@@ -295,7 +323,7 @@ async function abrirTapar(hash){
     const fd=new FormData(); fd.append("hash",hash); fd.append("foto",foto,"foto.jpg"); fd.append("mini",mini,"mini.jpg");
     const rr=await fetch("/admin/api/retapar",{method:"POST",headers:{authorization:"Bearer "+TOK},body:fd});
     if(!rr.ok){ bt.disabled=false; bt.textContent="Guardar tapada y aprobar"; alert("No se ha podido guardar. Inténtalo de nuevo."); return; }
-    fondo.remove(); await api("recalcular",{method:"POST"}); recargar(); };
+    fondo.remove(); despuesDeDecidir(document.querySelector(`#cola button[data-tapar="${hash}"]`)); };
   pinta();
 }
 
@@ -342,7 +370,7 @@ async function abrirCorregir(m,e){
     const bt=fondo.querySelector("#crGuardar"); bt.disabled=true; bt.textContent="Guardando…";
     const r=await api("corregir_cifras",{method:"POST",body:JSON.stringify({hash:e.hash,cifras:leer(),nota:fondo.querySelector("#crNota").value})});
     if(!r.ok){ bt.disabled=false; bt.textContent="Guardar cifras corregidas y validar"; alert(r.error==="no_cuadra"?"Las cifras no cuadran.":r.error==="sin_cambios"?"No hay ningún cambio.":"No se ha podido guardar: "+(r.error||"")); return; }
-    fondo.remove(); await api("recalcular",{method:"POST"}); recargar(); };
+    fondo.remove(); despuesDeDecidir(m.mesa_id); };
 }
 
 $("btnVaciar").onclick=async()=>{ if(prompt("Esto borra TODOS los envíos, fotos y resultados. Solo funciona en modo pruebas. Escribe VACIAR para confirmar:")!=="VACIAR") return;
