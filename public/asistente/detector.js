@@ -156,13 +156,34 @@ function homografia(dst, src) {
   const s = b.map((v, i) => v / A[i][i]); return [...s, 1];
 }
 
-// Lleva un punto de la hoja enderezada (fracciones de ancho y alto) a su sitio en la imagen original: sirve para
-// dibujar sobre la cámara la zona que se va a tapar.
-export function proyectar(esquinas, giro, fx, fy) {
+// Devuelve una función que lleva un punto de la hoja enderezada (fracciones de ancho y alto) a su sitio en la imagen
+// original: sirve para dibujar sobre la cámara la silueta del acta y la zona que se va a tapar.
+export function proyector(esquinas, giro = 0) {
   const e = [0, 1, 2, 3].map(k => esquinas[(k + giro) % 4]);
-  const H = homografia([[0, 0], [1, 0], [1, 1], [0, 1]], e), z = H[6] * fx + H[7] * fy + 1;
-  return [(H[0] * fx + H[1] * fy + H[2]) / z, (H[3] * fx + H[4] * fy + H[5]) / z];
+  const H = homografia([[0, 0], [1, 0], [1, 1], [0, 1]], e);
+  return (fx, fy) => { const z = H[6] * fx + H[7] * fy + 1; return [(H[0] * fx + H[1] * fy + H[2]) / z, (H[3] * fx + H[4] * fy + H[5]) / z]; };
 }
+
+// Reduce una imagen promediando los píxeles (como hace el navegador), para que su lado mayor mida «lado»
+export function reducir(img, lado) {
+  const s = Math.min(1, lado / Math.max(img.width, img.height)), w = Math.round(img.width * s), h = Math.round(img.height * s);
+  const o = new Uint8ClampedArray(w * h * 4), f = 1 / s, d = img.data;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const x0 = Math.floor(x * f), x1 = Math.min(img.width, Math.max(x0 + 1, Math.floor((x + 1) * f))), y0 = Math.floor(y * f), y1 = Math.min(img.height, Math.max(y0 + 1, Math.floor((y + 1) * f)));
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) { const i = (yy * img.width + xx) * 4; r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
+    const j = (y * w + x) * 4; o[j] = r / n; o[j + 1] = g / n; o[j + 2] = b / n; o[j + 3] = 255;
+  }
+  return { data: o, width: w, height: h };
+}
+
+// Silueta aproximada del acta (fracciones de la hoja), para dibujarla sobre la cámara como guía: la fila de casillas
+// de la cabecera, los tres recuadros, la rejilla con sus columnas y la columna de nombres y firmas.
+export const SILUETA = {
+  cabecera: [0.03, 0.035, 0.94, 0.04], divisiones: [0.22, 0.48, 0.68, 0.82],
+  recuadros: [[0.03, 0.115, 0.27, 0.135], [0.33, 0.115, 0.30, 0.11], [0.66, 0.115, 0.31, 0.06]],
+  rejilla: [0.305, 0.29, 0.665, 0.665], columnas: [0.335, 0.61, 0.885], titulos: 0.335,
+};
 
 // Endereza la hoja: devuelve una imagen nueva de ancho x alto con el acta plana. «giro» (0, 1, 2, 3) son cuartos de
 // vuelta: sirve para poner derecha un acta fotografiada de lado o del revés.
@@ -334,10 +355,12 @@ export const MENSAJES = {
   estructura: "No se reconoce el acta. Encuadra solo el acta del Congreso, entera",
   borrosa: "Sale borrosa: sujeta el móvil quieto un momento",
   reflejo: "Hay un reflejo encima de las cifras: inclina un poco el móvil o cambia de sitio",
-  ok: "¡Perfecto! No te muevas…",
+  comprobando: "Comprobando que es el acta…",
+  ok: "¡Encaja! No te muevas…",
 };
 export const MIN_NITIDEZ = 60;
-export function evaluar(peq, med) {
+// Primera parte, rápida: la hoja (se puede hacer en cada fotograma, con una imagen pequeña)
+export function evaluarHoja(peq) {
   const r = (estado, extra = {}) => ({ estado, mensaje: MENSAJES[estado], ...extra });
   const hoja = buscarHoja(peq);
   if (!hoja.ok) return r("buscar", { hoja });
@@ -346,12 +369,21 @@ export function evaluar(peq, med) {
   const prop = Math.max(hoja.alto, hoja.ancho) / Math.max(1, Math.min(hoja.alto, hoja.ancho));
   if (Math.max(...hoja.angulos.map(a => Math.abs(a - 90))) > 25) return r("frente", { hoja });
   if (prop < 1.15 || prop > 1.75) return r("buscar", { hoja });
-  const s = med.width / peq.width, esq = hoja.esquinas.map(([x, y]) => [x * s, y * s]);
-  const est = mejorSentido(med, esq, hoja.ancho > hoja.alto, 480);
-  if (est.puntos < 0.7) return r("estructura", { hoja, est });
+  return r("hoja", { hoja });
+}
+// Segunda parte, más lenta: la rejilla, la nitidez y los reflejos, con el fotograma más grande
+export function evaluarEstructura(med, esq, apaisada) {
+  const r = (estado, extra = {}) => ({ estado, mensaje: MENSAJES[estado], ...extra });
+  const est = mejorSentido(med, esq, apaisada, 480);
+  if (est.puntos < 0.7) return r("estructura", { est });
   const recta = enderezar(med, esq, 480, Math.round(480 * A4), est.giro);
   const nit = nitidez(recta, est), ref = reflejos(recta, est);
-  if (nit < MIN_NITIDEZ) return r("borrosa", { hoja, est, nit });
-  if (ref > 0.05) return r("reflejo", { hoja, est, nit, ref });
-  return r("ok", { hoja, est, nit, ref });
+  if (nit < MIN_NITIDEZ) return r("borrosa", { est, nit });
+  if (ref > 0.05) return r("reflejo", { est, nit, ref });
+  return r("ok", { est, nit, ref });
+}
+export function evaluar(peq, med) {
+  const h = evaluarHoja(peq); if (h.estado !== "hoja") return h;
+  const s = med.width / peq.width, esq = h.hoja.esquinas.map(([x, y]) => [x * s, y * s]);
+  return { ...evaluarEstructura(med, esq, h.hoja.ancho > h.hoja.alto), hoja: h.hoja };
 }

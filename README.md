@@ -305,9 +305,14 @@ la foto final como siempre. La cámara normal sigue disponible como segunda opci
   pie. No depende de la altura de las filas ni del número de candidaturas. También decide si el acta está del revés o
   de lado, y avisa si sale borrosa o con un reflejo sobre las cifras.
 - `asistente.js` es la pantalla de la cámara: un mensaje dice qué corregir (acercarse, alejarse hasta ver las cuatro
-  esquinas, ponerse de frente…), el contorno del acta se pinta en verde cuando todo está bien y la zona que se va a
-  tapar sale sombreada. Con el acta reconocida y quieta unos instantes, la foto se hace sola. A los 15 segundos aparece
-  «Hacer la foto igualmente».
+  esquinas, ponerse de frente…) y sobre la hoja se dibuja la silueta del acta (cabecera, recuadros, rejilla y, sombreada,
+  la zona que se va a tapar): amarilla y parpadeando mientras se comprueba, verde cuando todo encaja. Con el acta
+  reconocida y quieta unos instantes, la foto se hace sola. A los 15 segundos aparece «Hacer la foto igualmente».
+- Para que el dibujo siga a la cámara sin retraso, la hoja se busca en cada fotograma con una imagen pequeña (240 px),
+  y la comprobación de la rejilla, la nitidez y los reflejos (con una imagen de 1280 px) se hace en segundo plano
+  (`trabajador.js`, un Web Worker). La silueta se mueve suavemente hacia su sitio.
+- La cámara normal del formulario no pide permiso porque es la aplicación de cámara del móvil la que hace la foto y
+  se la pasa a la página; el asistente sí lo pide porque muestra la imagen de la cámara dentro de la página.
 - La foto enderezada es exactamente el acta, así que la zona fija (`ZONAS_DIFUMINADO`) cae justo sobre la columna de
   nombres y firmas. Además se tapa el pie del acta, por debajo de la frase final. En las provincias cuya acta lleva
   «EL/LA PRESIDENTE/A» arriba a la izquierda (`PROVINCIAS_PRESIDENCIA_ARRIBA` en `asistente.js`) se tapa también esa
