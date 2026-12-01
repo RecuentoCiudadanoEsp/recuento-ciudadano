@@ -294,6 +294,28 @@ con el número de mesas en que se basan y el aviso de que no es una estimación.
 el reparto saldría sesgado y se leería como una predicción. Los contornos salen de `es-atlas` (IGN, códigos INE);
 para regenerarlos: `node scripts/mapas.mjs`.
 
+## Asistente de cámara (en pruebas)
+
+Con `ASISTENTE = "1"` el formulario ofrece «Hacer la foto con ayuda»: la cámara se abre dentro de la página y la foto
+solo se hace cuando se reconoce el acta entera. Todo se calcula en el móvil (`public/asistente/`); el servidor recibe
+la foto final como siempre. La cámara normal sigue disponible como segunda opción.
+
+- `detector.js` busca la hoja (zona clara y poco coloreada) y sus cuatro esquinas, la endereza con la forma de un A4 y
+  comprueba que tiene la rejilla de candidaturas: muchas líneas horizontales en la mitad derecha que llegan casi al
+  pie. No depende de la altura de las filas ni del número de candidaturas. También decide si el acta está del revés o
+  de lado, y avisa si sale borrosa o con un reflejo sobre las cifras.
+- `asistente.js` es la pantalla de la cámara: un mensaje dice qué corregir (acercarse, alejarse hasta ver las cuatro
+  esquinas, ponerse de frente…), el contorno del acta se pinta en verde cuando todo está bien y la zona que se va a
+  tapar sale sombreada. Con el acta reconocida y quieta unos instantes, la foto se hace sola. A los 15 segundos aparece
+  «Hacer la foto igualmente».
+- La foto enderezada es exactamente el acta, así que la zona fija (`ZONAS_DIFUMINADO`) cae justo sobre la columna de
+  nombres y firmas. Además se tapa el pie del acta, por debajo de la frase final. En las provincias cuya acta lleva
+  «EL/LA PRESIDENTE/A» arriba a la izquierda (`PROVINCIAS_PRESIDENCIA_ARRIBA` en `asistente.js`) se tapa también esa
+  parte de la columna.
+- Las fotos llevan la marca `asistente` o, si se hicieron sin reconocer el acta, `asistente_sin_reconocer`. Cuentan igual.
+- Prueba automática: `python3 test/asistente_test.py`, con el servidor arrancado con `--var ASISTENTE:1` y ffmpeg
+  instalado. Fabrica un vídeo que hace de cámara a partir de la foto de prueba.
+
 ## Privacidad
 
 No se guarda la IP en claro (solo un hash con sal), ni nombre, correo o teléfono. La columna de nombres y firmas

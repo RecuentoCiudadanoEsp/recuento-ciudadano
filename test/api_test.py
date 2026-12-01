@@ -539,6 +539,15 @@ if __name__ == "__main__":
     check("galería " + ("activada: el envío lleva la marca «galeria»" if gal else "desactivada: la marca se ignora"), sum("galeria" in f for f in fl) == (1 if gal else 0), fl)
     s, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == mg)
     check("una foto de la galería cuenta para verificar la mesa", mm["estado"] == "verificada", mm["estado"])
+    # ---- Foto del asistente de cámara: con ASISTENTE = "1" lleva su marca (y cuenta igual); si no, la marca se ignora
+    ma = lib[5]; asis = cfg.get("asistente") is True
+    check("la configuración dice si el asistente de cámara está encendido", isinstance(cfg.get("asistente"), bool), cfg.get("asistente"))
+    post_envio(cifras_ain(), variante=950, ip="10.95.1.1", mesa=ma, origen="asistente"); post_envio(cifras_ain(), variante=951, ip="10.95.1.2", mesa=ma, origen="asistente_sin_reconocer"); cron(); cron()
+    s, q = get("/admin/api/mesa?id=" + ma, admin=True); fl = [e["flags"] for e in q["mesas"][0]["envios"]]
+    check("asistente " + ("encendido: cada foto lleva su marca" if asis else "apagado: las marcas se ignoran"),
+          sum("asistente" in f for f in fl) == (1 if asis else 0) and sum("asistente_sin_reconocer" in f for f in fl) == (1 if asis else 0), fl)
+    s, p = get("/api/public/prov/12.json"); mm = next(x for x in p["mesas"] if x["id"] == ma)
+    check("las fotos del asistente cuentan para verificar la mesa", mm["estado"] == "verificada", mm["estado"])
     # ---- Corregir cifras a mano: la foto está bien, pero se copiaron mal dos candidaturas
     mcor = [m[0] for m in json.load(open("public/data/mesas/12.json"))["mesas"] if not m[0].startswith("12-002-")][200]
     s, r = post_envio(cifras_ain(PP=29, PSOE=21), variante=960, ip="10.96.0.1", mesa=mcor); hcor = r["hash"]; cron()
