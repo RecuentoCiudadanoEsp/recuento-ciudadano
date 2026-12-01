@@ -51,7 +51,10 @@ with sync_playwright() as p:
     check("la foto sale enderezada con la forma de un A4", tam[0] == 1600 and abs(tam[1] / tam[0] - 1.414) < 0.01, tam)
     check("se marca como hecha con el asistente", pg.evaluate("() => FOTO_ORIGEN") == "asistente")
     zonas = pg.evaluate("() => AUTO()")
-    check("tapa la columna de nombres y firmas y el pie", len(zonas) >= 2 and any(abs(z["fy"] - 0.27) < 0.01 and z["fx"] == 0 for z in zonas) and any(z["fy"] > 0.9 and z["fw"] == 1 for z in zonas), zonas)
+    # la columna se ajusta a donde está la rejilla en la foto: empieza a la altura de la tabla y llega hasta su borde
+    check("tapa la columna de nombres y firmas (ajustada a la rejilla) y el pie", len(zonas) >= 2
+          and any(z["fx"] == 0 and 0.22 < z["fy"] < 0.36 and 0.2 < z["fw"] < 0.37 and z["fy"] + z["fh"] > 0.97 for z in zonas)
+          and any(z["fy"] > 0.9 and z["fw"] == 1 for z in zonas), zonas)
     # el centro de la columna tapada sale oscuro en la foto que se enviaría
     gris = pg.evaluate("() => { const c = lienzo(400), d = c.getContext('2d').getImageData(Math.round(c.width * 0.12), Math.round(c.height * 0.6), 1, 1).data; return d[0] + d[1] + d[2]; }")
     check("en la foto que se envía la columna sale tapada", gris < 200, gris)

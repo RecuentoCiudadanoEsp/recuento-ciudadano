@@ -192,8 +192,11 @@ export function lineasRectas(m, w, h, vertical) {
     if (max) picos.push({ t: angs[a], r: r - diag, v });
   }
   picos.sort((p, q) => q.v - p.v);
+  // una misma línea da varios picos casi iguales (ángulo o distancia un poco distintos): se queda solo el mejor
+  const unicos = [];
+  for (const p of picos) { if (unicos.length >= 60) break; if (!unicos.some(q => Math.abs(q.t - p.t) < 0.06 && Math.abs(q.r - p.r) < 5)) unicos.push(p); }
   // para cada recta, el tramo continuo más largo de tinta (con huecos pequeños): sus extremos y su longitud
-  return picos.slice(0, 40).map(p => {
+  return unicos.map(p => {
     const c = Math.cos(p.t), s = Math.sin(p.t), dx = -s, dy = c, x0 = p.r * c, y0 = p.r * s;
     let mejor = null, ini = null, ultimo = null, hueco = 0; const paso = 1, maxHueco = Math.max(w, h) * 0.03;
     for (let t = -diag; t <= diag; t += paso) {
@@ -211,7 +214,7 @@ export function lineasRectas(m, w, h, vertical) {
 const corte = (l1, l2) => { const a1 = Math.cos(l1.t), b1 = Math.sin(l1.t), a2 = Math.cos(l2.t), b2 = Math.sin(l2.t), d = a1 * b2 - a2 * b1;
   return Math.abs(d) < 1e-6 ? null : [(l1.r * b2 - l2.r * b1) / d, (a1 * l2.r - a2 * l1.r) / d]; };
 
-export function buscarHojaPorLineas(img) {
+export function buscarRejilla(img) {
   const { gris, w, h } = grises(img);
   const m = mascaraTinta(gris, w, h, Math.max(4, Math.round(Math.max(w, h) / 40)), 0.85);
   const hs = lineasRectas(m, w, h, false), vs = lineasRectas(m, w, h, true);
@@ -234,8 +237,8 @@ export function buscarHojaPorLineas(img) {
   const izqs = puntuadas.filter(c => c !== der && xm(der.v) - xm(c.v) > der.v.largo * 0.45 && xm(der.v) - xm(c.v) < der.v.largo * 1.15);
   if (!izqs.length || der.fin < 4) return no;
   // (la columna de los números de fila tiene dos líneas casi juntas donde empiezan filas: vale la de más a la izquierda)
-  const maxIni = Math.max(...izqs.map(c => c.ini)); if (maxIni < 4) return no;
-  const izqC = izqs.filter(c => c.ini >= maxIni * 0.5).reduce((p, q) => xm(q.v) < xm(p.v) ? q : p);
+  const masFilas = Math.max(...izqs.map(c => c.ini)); if (masFilas < 4) return no;
+  const izqC = izqs.filter(c => c.ini >= masFilas * 0.5).reduce((p, q) => xm(q.v) < xm(p.v) ? q : p);
   const izq = izqC.v, derL = der.v;
   // arriba y abajo: entre las filas que van de un borde al otro, la más alta y la más baja
   const cruzan = filas(izq, "a").filter(l => filas(derL, "b").includes(l));
@@ -247,6 +250,12 @@ export function buscarHojaPorLineas(img) {
   if (ym(abajo) - ym(arriba) < derL.largo * 0.6) return no;
   const rej = [corte(arriba, izq), corte(arriba, derL), corte(abajo, derL), corte(abajo, izq)];
   if (rej.some(p => !p)) return no;
+  return { ok: true, rej, w, h };
+}
+
+export function buscarHojaPorLineas(img) {
+  const b = buscarRejilla(img); if (!b.ok) return b;
+  const { rej, w, h } = b;
   // de las cuatro esquinas de la rejilla a las cuatro esquinas del papel
   const R = REJILLA, P = proyectorDesde(rej, [[R.izq, R.arriba], [R.der, R.arriba], [R.der, R.abajo], [R.izq, R.abajo]]);
   const esquinas = [P(0, 0), P(1, 0), P(1, 1), P(0, 1)], cab = [P(0.03, 0.03), P(0.97, 0.03)];
@@ -417,9 +426,9 @@ export function leerEstructura(img) {
 
 // Prueba los sentidos posibles de la hoja y se queda con el que tiene la rejilla bien puesta (a la derecha y en la
 // parte de abajo). Una hoja apaisada se prueba girada a un lado y al otro.
-export function mejorSentido(img, esquinas, apaisada, ancho = 300) {
+export function mejorSentido(img, esquinas, apaisada, ancho = 300, soloDerecha = false) {
   const alto = Math.round(ancho * A4);
-  const giros = apaisada ? [1, 3] : [0, 2];
+  const giros = soloDerecha ? [0] : apaisada ? [1, 3] : [0, 2];
   const r = giros.map(giro => {
     const e = leerEstructura(enderezar(img, esquinas, ancho, alto, giro));
     // En el acta derecha, la columna de las firmas (a la izquierda) tiene pocas líneas largas y la línea vertical de
@@ -433,7 +442,7 @@ export function mejorSentido(img, esquinas, apaisada, ancho = 300) {
   // Casi siempre se fotografía el acta derecha: solo se le da la vuelta si las pistas lo indican con claridad.
   // Si está de lado (apaisada), no hay sentido preferido.
   const margen = apaisada ? 0 : 10;
-  return r[1].sentido > r[0].sentido + margen ? r[1] : r[0];
+  return r.length > 1 && r[1].sentido > r[0].sentido + margen ? r[1] : r[0];
 }
 
 // ---------------------------------------------------------------- 4. qué tapar
@@ -447,6 +456,28 @@ export function zonasTapado(fija, presidenciaArriba = false) {
   zonas.push([0, 0.957, 1, 0.043]);
   if (presidenciaArriba) zonas.push([0, 0.165, 0.3, 0.835]);
   return zonas;
+}
+
+// ---------------------------------------------------------------- 4 bis. qué tapar, ajustado a la foto hecha
+// Con la foto ya hecha y enderezada se vuelve a buscar la rejilla con calma (imagen de 900 px) y la zona tapada se
+// ajusta a ella: desde la izquierda hasta el borde izquierdo de la rejilla, y desde el principio de la tabla de
+// candidaturas (por debajo de los recuadros con el número de electores) hasta el pie. Así no tapa de más (el
+// número de electores, los nombres de las candidaturas) ni de menos. Si la rejilla no sale o sale en un sitio raro,
+// se usan las zonas de siempre. Devuelve los rectángulos y si se han podido ajustar.
+export function zonasAjustadas(img, fija, presidenciaArriba = false) {
+  const reserva = { zonas: zonasTapado(fija, presidenciaArriba), ajustadas: false };
+  const m = reducir(img, 900), b = buscarRejilla(m); if (!b.ok) return reserva;
+  const [tl, tr, br, bl] = b.rej, W = b.w, H = b.h;
+  const izq = Math.max(tl[0], bl[0]) / W, arriba = Math.min(tl[1], tr[1]) / H, abajo = Math.max(bl[1], br[1]) / H, der = Math.min(tr[0], br[0]) / W;
+  // la rejilla tiene que estar más o menos donde se espera en un acta derecha y enderezada
+  if (izq < 0.18 || izq > 0.38 || der < 0.85 || arriba < 0.2 || arriba > 0.45 || abajo < 0.85) return reserva;
+  // un poco por encima de la primera línea de la tabla (los nombres y firmas empiezan a su altura; el número de
+  // electores queda justo encima y no se tapa)
+  const tabla = Math.max(0.2, arriba - 0.008);
+  const pie = Math.min(0.99, abajo + 0.03);
+  const zonas = [[0, tabla, Math.min(0.36, izq + 0.004), 1 - tabla], [0, pie, 1, 1 - pie]];
+  if (presidenciaArriba) zonas.push([0, 0.165, Math.min(0.36, izq + 0.004), tabla - 0.165]);
+  return { zonas, ajustadas: true };
 }
 
 // ---------------------------------------------------------------- nitidez y reflejos
@@ -504,22 +535,22 @@ export function revisarHoja(hoja) {
   if (prop < 1.15 || prop > 1.8) return r(hoja.tocaBorde ? "alejate" : "buscar", { hoja });
   return r("hoja", { hoja });
 }
-// Búsqueda completa (en segundo plano): por las líneas de la rejilla, con una imagen algo más grande (480 px), y si
-// no salen, por el papel. Una hoja «dudosa» por el papel es la que no sale o la que ocupa casi toda la imagen (el
+// Búsqueda completa (en segundo plano): por el papel y, si sale dudoso, por las líneas de la rejilla, con una imagen
+// algo más grande (480 px). Una hoja «dudosa» por el papel es la que no sale o la que ocupa casi toda la imagen (el
 // papel se ha juntado con un fondo blanco).
 export const hojaDudosa = h => h.estado !== "hoja" || h.hoja.area > 0.85;
 export function evaluarHojaCompleta(peq, med) {
-  // primero por las líneas de la rejilla, que no dependen del fondo; si no salen, por el papel
-  const h = evaluarHoja(peq);
+  // primero por el papel (rápido y fiable cuando el fondo no es blanco); si es dudoso, por las líneas de la rejilla
+  const h = evaluarHoja(peq); if (!hojaDudosa(h)) return h;
   const m = reducir(med, 480), l = buscarHojaPorLineas(m); if (!l.ok) return h;
   const k = peq.width / m.width, esc = p => [p[0] * k, p[1] * k];
   const hl = revisarHoja({ ...l, esquinas: l.esquinas.map(esc), rejilla: l.rejilla.map(esc), ancho: l.ancho * k, alto: l.alto * k });
   return hl.estado === "hoja" || hojaDudosa(h) ? hl : h;
 }
 // Segunda parte, más lenta: la rejilla, la nitidez y los reflejos, con el fotograma más grande
-export function evaluarEstructura(med, esq, apaisada) {
+export function evaluarEstructura(med, esq, apaisada, soloDerecha = false) {
   const r = (estado, extra = {}) => ({ estado, mensaje: MENSAJES[estado], ...extra });
-  const est = mejorSentido(med, esq, apaisada, 480);
+  const est = mejorSentido(med, esq, apaisada, 480, soloDerecha);
   if (est.puntos < 0.7) return r("estructura", { est });
   const recta = enderezar(med, esq, 480, Math.round(480 * A4), est.giro);
   const nit = nitidez(recta, est), ref = reflejos(recta, est);
@@ -530,5 +561,5 @@ export function evaluarEstructura(med, esq, apaisada) {
 export function evaluar(peq, med) {
   const h = evaluarHojaCompleta(peq, med); if (h.estado !== "hoja") return h;
   const s = med.width / peq.width, esq = h.hoja.esquinas.map(([x, y]) => [x * s, y * s]);
-  return { ...evaluarEstructura(med, esq, h.hoja.ancho > h.hoja.alto), hoja: h.hoja };
+  return { ...evaluarEstructura(med, esq, h.hoja.ancho > h.hoja.alto, !!h.hoja.porLineas), hoja: h.hoja };
 }

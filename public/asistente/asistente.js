@@ -9,7 +9,7 @@
 //
 // Si el acta no se reconoce en un rato, se ofrece «Hacer la foto igualmente» (la foto se envía sin enderezar y con
 // una marca para revisarla). Si la cámara no se puede abrir, la página sigue ofreciendo la cámara normal.
-import { evaluarHoja, evaluar, enderezar, proyector, zonasTapado, buscarHojaPorLineas, A4, MENSAJES, SILUETA } from "./detector.js";
+import { evaluarHoja, evaluar, enderezar, proyector, zonasTapado, zonasAjustadas, buscarHojaPorLineas, A4, MENSAJES, SILUETA } from "./detector.js";
 export { zonasTapado };
 
 // Provincias donde el acta lleva «EL/LA PRESIDENTE/A» arriba a la izquierda, por encima de la zona tapada habitual
@@ -28,7 +28,13 @@ export const disponible = () => !!(navigator.mediaDevices && navigator.mediaDevi
 // Distancia máxima entre las esquinas de dos cuadriláteros, en fracción del lado mayor de la imagen
 const distancia = (a, b, lado) => Math.max(...a.map((p, i) => Math.hypot(p[0] - b[i][0], p[1] - b[i][1]))) / lado;
 
-// Abre el asistente. Devuelve una promesa con { canvas, reconocida } o null si la persona lo cierra.
+const ZONA_FIJA = [[0, 0.27, 0.29, 0.7]];
+// La comprobación en segundo plano es más lenta en el móvil que en el ordenador: su resultado se da por bueno durante
+// este tiempo (si va por las líneas de la rejilla, que no tienen seguimiento rápido)
+const MS_VALE_LENTO = 3000;
+
+// Abre el asistente. Devuelve una promesa con { canvas, reconocida, zonas } o null si la persona lo cierra.
+// «zonas» son los rectángulos que hay que tapar, ajustados a la foto (null si la foto no se ha podido enderezar).
 export function abrir() {
   return new Promise(resolve => {
     const capa = document.createElement("div");
@@ -108,7 +114,7 @@ export function abrir() {
     function estado() {
       // Si la comprobación en segundo plano ha encontrado el acta por las líneas de la rejilla (por ejemplo, sobre un
       // fondo blanco, donde el papel no se distingue), manda ella: el seguimiento rápido solo mira el papel.
-      if (lento && lento.hoja && lento.hoja.porLineas && Date.now() - lento.t < 1200) return { ...lento, esquinasFinas: lento.hoja.esquinas };
+      if (lento && lento.hoja && lento.hoja.porLineas && Date.now() - lento.t < MS_VALE_LENTO) return { ...lento, esquinasFinas: lento.hoja.esquinas };
       if (!rapido) return { estado: "buscar", mensaje: MENSAJES.buscar };
       // por el papel sale una mancha que ocupa casi toda la imagen (fondo blanco): no se dibuja; se espera a las líneas
       if (rapido.hoja && rapido.hoja.ok && rapido.hoja.area > 0.85) return { estado: "comprobando", mensaje: MENSAJES.comprobando };
@@ -201,26 +207,36 @@ export function abrir() {
       dibujarSilueta((fx, fy) => [x0 + fx * aw, y0 + fy * alto], "255,255,255", 0.6, dpr);
     }
 
-    // ---------- foto: a la máxima resolución del vídeo; enderezada si el acta está reconocida
+    // ---------- foto: a la máxima resolución del vídeo
+    // Con el acta reconocida, se endereza con lo encontrado. Si se ha hecho «igualmente», se vuelve a buscar el acta
+    // con calma en la foto ya hecha (por la rejilla y, si no, por el papel) y, si aparece, también se endereza.
+    // Después, sobre la foto enderezada, se ajusta lo que hay que tapar a donde de verdad está la rejilla.
     async function hacerFoto(forzada) {
       if (haciendo) return; haciendo = true;
       const fondo = document.createElement("div"); fondo.className = "asis-hecho"; fondo.textContent = "Preparando la foto…"; $(".asis-vista").appendChild(fondo);
       await new Promise(r => setTimeout(r, 30));
       const w = video.videoWidth, h = video.videoHeight, [total, ct] = lienzo(); total.width = w; total.height = h; ct.drawImage(video, 0, 0, w, h);
-      const e = estado();
-      if (forzada || e.estado !== "ok") { terminar({ canvas: total, reconocida: false }); return; }
-      // esquinas precisas de este mismo fotograma (imagen de 360 px); si no salen, las de la última comprobación
-      const s = 360 / Math.max(w, h); cPeq.width = Math.round(w * s); cPeq.height = Math.round(h * s); xPeq.drawImage(total, 0, 0, cPeq.width, cPeq.height);
-      let esq = e.esquinasFinas || e.hoja.esquinas, nuevas = null;
-      if (e.hoja.porLineas) {
-        const s2 = 480 / Math.max(w, h); cPeq.width = Math.round(w * s2); cPeq.height = Math.round(h * s2); xPeq.drawImage(total, 0, 0, cPeq.width, cPeq.height);
-        const l = buscarHojaPorLineas(xPeq.getImageData(0, 0, cPeq.width, cPeq.height)); if (l.ok) nuevas = l.esquinas;
-      } else { const f = evaluarHoja(xPeq.getImageData(0, 0, cPeq.width, cPeq.height)); if (f.estado === "hoja") nuevas = f.hoja.esquinas; }
-      if (nuevas) { const k = w / cPeq.width; nuevas = nuevas.map(([x, y]) => [x * k, y * k]); if (distancia(nuevas, esq, Math.max(w, h)) < 0.04) esq = nuevas; }
-      const alto = Math.round(ANCHO_FOTO * A4), recta = enderezar(ct.getImageData(0, 0, w, h), esq, ANCHO_FOTO, alto, e.est.giro);
+      const pequena = lado => { const s = lado / Math.max(w, h); cPeq.width = Math.round(w * s); cPeq.height = Math.round(h * s); xPeq.drawImage(total, 0, 0, cPeq.width, cPeq.height); return xPeq.getImageData(0, 0, cPeq.width, cPeq.height); };
+      const aVideo = esq => { const k = w / cPeq.width; return esq.map(([x, y]) => [x * k, y * k]); };
+      const e = estado(); let esq = null, giro = 0;
+      if (!forzada && e.estado === "ok") {
+        esq = e.esquinasFinas || e.hoja.esquinas; giro = e.est.giro;
+        // esquinas precisas de este mismo fotograma, si salen parecidas
+        let nuevas = null;
+        if (e.hoja.porLineas) { const l = buscarHojaPorLineas(pequena(480)); if (l.ok) nuevas = aVideo(l.esquinas); }
+        else { const f = evaluarHoja(pequena(360)); if (f.estado === "hoja") nuevas = aVideo(f.hoja.esquinas); }
+        if (nuevas && distancia(nuevas, esq, Math.max(w, h)) < 0.04) esq = nuevas;
+      } else {
+        const l = buscarHojaPorLineas(pequena(900));
+        if (l.ok && !l.cortaActa) esq = aVideo(l.esquinas);
+        else { const f = evaluarHoja(pequena(360)); if (f.estado === "hoja") esq = aVideo(f.hoja.esquinas); }
+      }
+      if (!esq) { terminar({ canvas: total, reconocida: false, zonas: null }); return; }
+      const alto = Math.round(ANCHO_FOTO * A4), recta = enderezar(ct.getImageData(0, 0, w, h), esq, ANCHO_FOTO, alto, giro);
       const [salida, cs] = lienzo(); salida.width = ANCHO_FOTO; salida.height = alto;
       cs.putImageData(new ImageData(recta.data, ANCHO_FOTO, alto), 0, 0);
-      terminar({ canvas: salida, reconocida: true });
+      const z = zonasAjustadas(recta, ZONA_FIJA);
+      terminar({ canvas: salida, reconocida: !forzada || z.ajustadas, zonas: z.zonas });
     }
   });
 }

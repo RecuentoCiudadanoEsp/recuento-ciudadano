@@ -847,10 +847,13 @@ function leerCifras(){ const v=id=>{ const x=$(id).value; return x===""?null:Num
 let IMG=null, RECTS=[], ROT=0, FOTO_TS=null;
 // Foto hecha con el asistente de cámara: el acta ya viene enderezada, así que la zona fija cae justo en la columna de
 // nombres y firmas; el asistente añade el pie del acta y, en las provincias con otro modelo de impreso, la parte de
-// arriba de esa columna. ASIS guarda el módulo del asistente mientras la foto actual sea suya.
+// arriba de esa columna. Además, sobre la foto ya hecha, el asistente ajusta la zona a donde está de verdad la rejilla
+// de candidaturas. ASIS guarda, mientras la foto actual sea del asistente, su módulo y esas zonas ajustadas.
 let ASIS=null;
-const presidenciaArriba=()=>{ const m=mesaSel(); return !!(ASIS&&m&&ASIS.PROVINCIAS_PRESIDENCIA_ARRIBA.includes(m.id.slice(0,2))); };
-const AUTO=()=>(ASIS&&ROT===0?ASIS.zonasTapado(CFG.zonas_difuminado||[],presidenciaArriba()):(CFG.zonas_difuminado||[])).map(z=>({fx:z[0],fy:z[1],fw:z[2],fh:z[3]})); const cv=$("cv"), g=cv.getContext("2d");
+const presidenciaArriba=()=>{ const m=mesaSel(); return !!(ASIS&&m&&ASIS.mod.PROVINCIAS_PRESIDENCIA_ARRIBA.includes(m.id.slice(0,2))); };
+const zonasFoto=()=>{ if(!(ASIS&&ROT===0)) return CFG.zonas_difuminado||[];
+  const z=ASIS.zonas.map(r=>r.slice()); if(presidenciaArriba()) z.push([0,0.165,Math.max(0.3,z[0][2]),Math.max(0.01,z[0][1]-0.165)]); return z; };
+const AUTO=()=>zonasFoto().map(z=>({fx:z[0],fy:z[1],fw:z[2],fh:z[3]})); const cv=$("cv"), g=cv.getContext("2d");
 // Dos maneras de poner la foto: con la cámara («foto») o, si está activado en la configuración, eligiendo una ya hecha
 // de la galería («fotoGaleria»). Las dos siguen el mismo camino; solo cambia la marca que se envía con el acta.
 let FOTO_ORIGEN="camara";
@@ -865,7 +868,7 @@ async function cargarFoto(f){ FOTO_TS=f.lastModified||Date.now();
 $("btnAsistente").addEventListener("click",async()=>{ let mod;
   try{ mod=await import("/asistente/asistente.js"); }catch(err){ alert("No se ha podido abrir el asistente. Usa el botón de la cámara normal."); return; }
   const r=await mod.abrir(); if(!r) return;
-  ASIS=r.reconocida?mod:null; FOTO_ORIGEN=r.reconocida?"asistente":"asistente_sin_reconocer"; FOTO_TS=Date.now(); $("foto").value=""; $("fotoGaleria").value="";
+  ASIS=r.reconocida?{mod,zonas:r.zonas||mod.zonasTapado(CFG.zonas_difuminado||[])}:null; FOTO_ORIGEN=r.reconocida?"asistente":"asistente_sin_reconocer"; FOTO_TS=Date.now(); $("foto").value=""; $("fotoGaleria").value="";
   IMG=await createImageBitmap(r.canvas); mostrarFoto(); });
 function mostrarFoto(){
   ROT=0; RECTS=[]; LECTURA=null; tapar(false); $("editorBox").classList.remove("hide"); $("lblFoto").textContent=CFG.asistente?textoBotonFoto():"Hacer otra foto"; $("recuperado").classList.add("hide");
@@ -1005,7 +1008,7 @@ $("btnEnviar").addEventListener("click",async()=>{
     // Si la conexión se corta, se reintenta con los mismos datos: si el primer intento sí había llegado, el servidor
     // reconoce la foto y contesta como un envío correcto (no se duplica).
     const fd=new FormData(); fd.append("foto",foto,"acta.jpg"); fd.append("mini",mini,"mini.jpg"); if(tk) fd.append("turnstile",tk);
-    fd.append("datos",JSON.stringify({mesa_id:m.id,mesa_nueva:!!m.nueva,cifras:c,hash,dhash:dhash(grande),dispositivo:disp,ts_foto:FOTO_TS,origen:FOTO_ORIGEN}));
+    fd.append("datos",JSON.stringify({mesa_id:m.id,mesa_nueva:!!m.nueva,cifras:c,hash,dhash:dhash(grande),dispositivo:disp,ts_foto:FOTO_TS,origen:FOTO_ORIGEN,...(ASIS&&ROT===0?{zonas:zonasFoto()}:{})}));
     let r, d; for(let intento=0; intento<3; intento++){ try{ r=await fetch("/api/envio",{method:"POST",body:fd}); d=await r.json(); break; }catch(err){ if(intento===2) throw err; await new Promise(z=>setTimeout(z,1500*(intento+1))); } }
     if(!r.ok){ $("resultado").innerHTML=`<div class="banner b-bad">${ERRORES[d.error]||d.mensaje||"No se ha podido enviar. Inténtalo de nuevo."}</div>`; return; }
     const url=`${location.origin}/#mesa=${d.mesa_id}`; borrarBorrador();
