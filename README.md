@@ -294,7 +294,7 @@ con el número de mesas en que se basan y el aviso de que no es una estimación.
 el reparto saldría sesgado y se leería como una predicción. Los contornos salen de `es-atlas` (IGN, códigos INE);
 para regenerarlos: `node scripts/mapas.mjs`.
 
-## Asistente de cámara (en pruebas)
+## Asistente de cámara
 
 Con `ASISTENTE = "1"` el formulario ofrece «Hacer la foto con ayuda»: la cámara se abre dentro de la página y la foto
 solo se hace cuando se reconoce el acta entera. Todo se calcula en el móvil (`public/asistente/`); el servidor recibe
