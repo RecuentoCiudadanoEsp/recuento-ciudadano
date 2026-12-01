@@ -2,9 +2,14 @@
 // foto cuando reconoce el acta entera, nítida y sin reflejos. Después la endereza (la deja plana y recta, como un
 // escaneo) y la devuelve a la página. Todo ocurre en el móvil: el servidor solo recibe la foto final, como siempre.
 //
+// Para que el dibujo siga a la cámara sin retraso, el trabajo se reparte en tres:
+//  - Seguimiento (rápido, en cada fotograma, con una imagen de 240 px): dónde está la hoja.
+//  - Comprobación (lenta, en segundo plano, con una imagen de 1280 px): si es el acta, si está nítida y sin reflejos.
+//  - Dibujo (60 veces por segundo): la silueta del acta encima de la hoja, que se mueve suavemente hacia su sitio.
+//
 // Si el acta no se reconoce en un rato, se ofrece «Hacer la foto igualmente» (la foto se envía sin enderezar y con
 // una marca para revisarla). Si la cámara no se puede abrir, la página sigue ofreciendo la cámara normal.
-import { evaluar, enderezar, proyectar, zonasTapado, A4, MENSAJES } from "./detector.js";
+import { evaluarHoja, evaluar, enderezar, proyector, zonasTapado, A4, MENSAJES, SILUETA } from "./detector.js";
 export { zonasTapado };
 
 // Provincias donde el acta lleva «EL/LA PRESIDENTE/A» arriba a la izquierda, por encima de la zona tapada habitual
@@ -13,10 +18,13 @@ export const PROVINCIAS_PRESIDENCIA_ARRIBA = ["24"];
 
 const ANCHO_FOTO = 1600;            // ancho de la foto enderezada (el alto sale de la proporción del A4)
 const SEGUNDOS_PARA_FORZAR = 15;    // cuándo se ofrece «Hacer la foto igualmente»
-const ACIERTOS_PARA_DISPARAR = 3;   // fotogramas seguidos reconocidos y quietos antes de hacer la foto sola
-const COLORES = { ok: "#2E8B57", aviso: "#C8963E", mal: "#A3402E" };
+const MS_QUIETO = 700;              // tiempo con el acta reconocida y quieta antes de hacer la foto sola
+const VERDE = "46,160,90", AMARILLO = "232,182,60", ROJO = "163,64,46";
 
 export const disponible = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+
+// Distancia máxima entre las esquinas de dos cuadriláteros, en fracción del lado mayor de la imagen
+const distancia = (a, b, lado) => Math.max(...a.map((p, i) => Math.hypot(p[0] - b[i][0], p[1] - b[i][1]))) / lado;
 
 // Abre el asistente. Devuelve una promesa con { canvas, reconocida } o null si la persona lo cierra.
 export function abrir() {
@@ -28,120 +36,176 @@ export function abrir() {
       .asis .asis-vista{position:relative;flex:1;overflow:hidden}
       .asis video,.asis canvas.asis-dib{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
       .asis .asis-msg{position:absolute;left:12px;right:12px;top:calc(12px + env(safe-area-inset-top));padding:12px 14px;border-radius:12px;background:rgba(0,0,0,.65);font-size:17px;font-weight:600;line-height:1.3;display:flex;gap:10px;align-items:flex-start}
-      .asis .asis-punto{flex:none;width:14px;height:14px;border-radius:50%;margin-top:4px;background:${COLORES.mal}}
+      .asis .asis-punto{flex:none;width:14px;height:14px;border-radius:50%;margin-top:4px;background:rgb(${ROJO})}
       .asis .asis-pie{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px calc(14px + env(safe-area-inset-bottom));background:#000}
       .asis button{font:inherit;border:0;border-radius:10px;padding:10px 14px;background:#333;color:#fff;font-size:15px}
       .asis .asis-disparo{width:72px;height:72px;border-radius:50%;padding:0;background:#fff;border:5px solid #888;flex:none}
       .asis .asis-disparo:disabled{opacity:.35}
       .asis .asis-lado{width:110px;display:flex}
-      .asis .lado.d{justify-content:flex-end}
       .asis .asis-forzar{position:absolute;left:12px;right:12px;bottom:12px;text-align:center}
       .asis .asis-forzar button{background:rgba(0,0,0,.7);border:1px solid #888}
       .asis .asis-ayuda{font-size:13px;font-weight:400;opacity:.85;margin-top:4px}
       .asis .asis-hecho{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);font-size:20px;font-weight:700}
     </style>
     <div class="asis-vista"><video playsinline muted autoplay></video><canvas class="asis-dib"></canvas>
-      <div class="asis-msg"><span class="asis-punto"></span><div><div class="asis-txt">Abriendo la cámara…</div><div class="asis-ayuda">La zona sombreada (nombres y firmas) se tapará en la foto.</div></div></div>
+      <div class="asis-msg"><span class="asis-punto"></span><div><div class="asis-txt">Abriendo la cámara…</div><div class="asis-ayuda">Haz que el acta encaje en la silueta. La zona sombreada (nombres y firmas) se tapará en la foto.</div></div></div>
       <div class="asis-forzar" hidden><button class="asis-btnForzar">Hacer la foto igualmente</button></div>
     </div>
-    <div class="asis-pie"><div class="asis-lado"><button class="asis-cerrar">Cerrar</button></div><button class="asis-disparo" disabled aria-label="Hacer la foto"></button><div class="asis-lado d"></div></div>`;
+    <div class="asis-pie"><div class="asis-lado"><button class="asis-cerrar">Cerrar</button></div><button class="asis-disparo" disabled aria-label="Hacer la foto"></button><div class="asis-lado"></div></div>`;
     document.body.appendChild(capa);
     const $ = s => capa.querySelector(s), video = $("video"), dib = $("canvas.asis-dib"), ctx = dib.getContext("2d");
-    const peq = document.createElement("canvas"), med = document.createElement("canvas");
-    const cp = peq.getContext("2d", { willReadFrequently: true }), cm = med.getContext("2d", { willReadFrequently: true });
-    let flujo = null, activo = true, ultimo = null, aciertos = 0, inicio = 0, haciendo = false;
+    const lienzo = () => { const c = document.createElement("canvas"); return [c, c.getContext("2d", { willReadFrequently: true })]; };
+    const [cPeq, xPeq] = lienzo(), [cMed, xMed] = lienzo();
+    let flujo = null, activo = true, inicio = 0, haciendo = false;
+    let rapido = null;            // último resultado del seguimiento (esquinas en píxeles del vídeo)
+    let lento = null;             // último resultado de la comprobación en segundo plano
+    let pendiente = false, ultimoEnvio = 0, idEnvio = 0;
+    let okDesde = 0;              // desde cuándo está todo bien y quieto
+    let dibujadas = null;         // esquinas que se están dibujando (se acercan poco a poco a las reales)
+
+    // ---------- trabajo en segundo plano (si el navegador no lo permite, se hace aquí mismo)
+    let trabajador = null;
+    try { trabajador = new Worker(new URL("./trabajador.js", import.meta.url), { type: "module" }); trabajador.onmessage = e => recibir(e.data); trabajador.onerror = () => { trabajador = null; pendiente = false; }; } catch { trabajador = null; }
+    function recibir({ id, r }) {
+      pendiente = false; if (id !== idEnvio) return; const k = video.videoWidth / cMed.width;
+      if (r.hoja && r.hoja.esquinas) r.hoja = { ...r.hoja, esquinas: r.hoja.esquinas.map(([x, y]) => [x * k, y * k]) };
+      lento = { ...r, t: Date.now() };
+    }
+    function comprobar() {
+      const w = video.videoWidth, h = video.videoHeight, s = 1280 / Math.max(w, h);
+      cMed.width = Math.round(w * s); cMed.height = Math.round(h * s); xMed.drawImage(video, 0, 0, cMed.width, cMed.height);
+      const img = xMed.getImageData(0, 0, cMed.width, cMed.height); pendiente = true; ultimoEnvio = Date.now(); const id = ++idEnvio;
+      if (trabajador) { trabajador.postMessage({ id, img: { data: img.data, width: img.width, height: img.height } }, [img.data.buffer]); return; }
+      setTimeout(() => {
+        const s2 = 360 / Math.max(img.width, img.height), [c, x] = lienzo(); c.width = Math.round(img.width * s2); c.height = Math.round(img.height * s2);
+        x.drawImage(cMed, 0, 0, c.width, c.height); const p = x.getImageData(0, 0, c.width, c.height), r = evaluar(p, img), k = img.width / p.width;
+        if (r.hoja && r.hoja.esquinas) r.hoja = { ...r.hoja, esquinas: r.hoja.esquinas.map(([a, b]) => [a * k, b * k]) };
+        recibir({ id, r });
+      }, 0);
+    }
 
     const terminar = res => {
-      activo = false; if (flujo) flujo.getTracks().forEach(t => t.stop());
+      activo = false; if (flujo) flujo.getTracks().forEach(t => t.stop()); if (trabajador) trabajador.terminate();
       capa.remove(); document.body.style.overflow = ""; resolve(res);
     };
     document.body.style.overflow = "hidden";
     $(".asis-cerrar").onclick = () => terminar(null);
     $(".asis-disparo").onclick = () => hacerFoto(false);
     $(".asis-btnForzar").onclick = () => hacerFoto(true);
-
-    const mensaje = (texto, tipo) => { $(".asis-txt").textContent = texto; $(".asis-punto").style.background = COLORES[tipo]; };
+    let ultimoMsg = "";
+    const mensaje = (texto, color) => { if (texto !== ultimoMsg) { $(".asis-txt").textContent = texto; ultimoMsg = texto; } $(".asis-punto").style.background = `rgb(${color})`; };
 
     // Cámara trasera con la mayor resolución que dé el móvil
     navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 } } })
       .then(s => { flujo = s; video.srcObject = s; return video.play(); })
-      .then(() => { inicio = Date.now(); bucle(); })
-      .catch(() => { mensaje("No se ha podido abrir la cámara. Cierra esto y usa el botón de la cámara normal.", "mal"); });
+      .then(() => { inicio = Date.now(); seguir(); requestAnimationFrame(pintar); })
+      .catch(() => { mensaje("No se ha podido abrir la cámara. Cierra esto y usa el botón de la cámara normal.", ROJO); });
 
-    // Copia el fotograma actual en dos tamaños (unos 360 y 1280 px de lado) y devuelve sus píxeles
-    function fotograma() {
-      const w = video.videoWidth, h = video.videoHeight; if (!w || !h) return null;
-      const s1 = 360 / Math.max(w, h), s2 = 1280 / Math.max(w, h);
-      peq.width = Math.round(w * s1); peq.height = Math.round(h * s1); med.width = Math.round(w * s2); med.height = Math.round(h * s2);
-      cp.drawImage(video, 0, 0, peq.width, peq.height); cm.drawImage(video, 0, 0, med.width, med.height);
-      return { p: cp.getImageData(0, 0, peq.width, peq.height), m: cm.getImageData(0, 0, med.width, med.height) };
+    // ---------- estado actual, juntando el seguimiento y la última comprobación
+    function estado() {
+      if (!rapido) return { estado: "buscar", mensaje: MENSAJES.buscar };
+      if (rapido.estado !== "hoja") return rapido;
+      const lado = Math.max(video.videoWidth, video.videoHeight);
+      // la comprobación vale si se hizo hace poco y con la hoja casi en el mismo sitio
+      if (lento && Date.now() - lento.t < 1500) {
+        const esq = lento.hoja && lento.hoja.esquinas;
+        if (esq && distancia(esq, rapido.hoja.esquinas, lado) < 0.04) return { ...lento, hoja: rapido.hoja, esquinasFinas: esq };
+      }
+      return { estado: "comprobando", mensaje: MENSAJES.comprobando, hoja: rapido.hoja };
     }
 
-    // Dibuja encima del vídeo el contorno del acta (verde si todo está bien) y, sombreada, la zona que se tapará
-    function pintar(r) {
-      const rect = dib.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
-      dib.width = Math.round(rect.width * dpr); dib.height = Math.round(rect.height * dpr); ctx.clearRect(0, 0, dib.width, dib.height);
-      const w = video.videoWidth, h = video.videoHeight; if (!w) return;
-      // el vídeo se muestra entero («contain»): escala y márgenes para pasar de píxeles del fotograma a la pantalla
-      const esc = Math.min(dib.width / w, dib.height / h), ox = (dib.width - w * esc) / 2, oy = (dib.height - h * esc) / 2;
-      const k = w / peq.width, aPantalla = ([x, y]) => [ox + x * k * esc, oy + y * k * esc];
-      if (!r || !r.hoja || !r.hoja.ok || r.estado === "buscar" || r.estado === "acercate") {
-        // Silueta de ayuda: un A4 vertical en el centro, con la cabecera, la rejilla y la columna que se tapa
-        const ah = dib.height * 0.72, aw = ah / A4, x0 = (dib.width - aw) / 2, y0 = (dib.height - ah) / 2;
-        ctx.strokeStyle = "rgba(255,255,255,.7)"; ctx.lineWidth = 3 * dpr; ctx.setLineDash([12 * dpr, 8 * dpr]); ctx.strokeRect(x0, y0, aw, ah); ctx.setLineDash([]);
-        ctx.fillStyle = "rgba(255,255,255,.12)"; ctx.fillRect(x0 + aw * 0.03, y0 + ah * 0.02, aw * 0.94, ah * 0.08); ctx.fillRect(x0 + aw * 0.03, y0 + ah * 0.13, aw * 0.94, ah * 0.13);
-        ctx.strokeStyle = "rgba(255,255,255,.25)"; ctx.lineWidth = 1 * dpr;
-        for (let i = 0; i < 24; i++) { const y = y0 + ah * (0.33 + i * 0.026); ctx.beginPath(); ctx.moveTo(x0 + aw * 0.31, y); ctx.lineTo(x0 + aw * 0.96, y); ctx.stroke(); }
-        ctx.fillStyle = "rgba(0,0,0,.45)"; ctx.fillRect(x0, y0 + ah * 0.27, aw * 0.29, ah * 0.7);
-        return;
-      }
-      const color = r.estado === "ok" ? COLORES.ok : COLORES.aviso;
-      const q = r.hoja.esquinas.map(aPantalla);
-      if (r.est) {
-        for (const z of zonasTapado([[0, 0.27, 0.29, 0.7]])) {
-          const pts = [[z[0], z[1]], [z[0] + z[2], z[1]], [z[0] + z[2], z[1] + z[3]], [z[0], z[1] + z[3]]].map(([fx, fy]) => aPantalla(proyectar(r.hoja.esquinas, r.est.giro, fx, fy)));
-          ctx.fillStyle = "rgba(0,0,0,.55)"; ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath(); ctx.fill();
-        }
-      }
-      ctx.strokeStyle = color; ctx.lineWidth = 5 * dpr; ctx.beginPath(); q.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath(); ctx.stroke();
-    }
-
-    // Análisis continuo: cada vez que termina uno, empieza el siguiente (así se adapta a la velocidad del móvil)
-    function bucle() {
+    // ---------- seguimiento: en cada vuelta, con un fotograma pequeño
+    function seguir() {
       if (!activo || haciendo) return;
-      const f = fotograma();
-      if (f) {
-        const r = evaluar(f.p, f.m);
-        // quieto: las esquinas apenas se han movido desde el fotograma anterior (menos de un 2 % del tamaño)
-        const quieto = r.estado === "ok" && ultimo && ultimo.estado === "ok" &&
-          r.hoja.esquinas.every((p, i) => Math.hypot(p[0] - ultimo.hoja.esquinas[i][0], p[1] - ultimo.hoja.esquinas[i][1]) < peq.width * 0.02);
-        aciertos = r.estado === "ok" ? (quieto ? aciertos + 1 : 1) : 0;
-        ultimo = r; pintar(r);
-        mensaje(r.estado === "ok" && aciertos < ACIERTOS_PARA_DISPARAR ? MENSAJES.ok : r.mensaje, r.estado === "ok" ? "ok" : ["borrosa", "reflejo", "frente", "alejate"].includes(r.estado) ? "aviso" : "mal");
-        $(".asis-disparo").disabled = r.estado !== "ok";
+      const w = video.videoWidth, h = video.videoHeight;
+      if (w && h) {
+        const s = 240 / Math.max(w, h); cPeq.width = Math.round(w * s); cPeq.height = Math.round(h * s);
+        xPeq.drawImage(video, 0, 0, cPeq.width, cPeq.height);
+        const r = evaluarHoja(xPeq.getImageData(0, 0, cPeq.width, cPeq.height)), k = w / cPeq.width;
+        if (r.hoja && r.hoja.esquinas) r.hoja = { ...r.hoja, esquinas: r.hoja.esquinas.map(([x, y]) => [x * k, y * k]) };
+        const antes = rapido; rapido = r;
+        if (r.estado === "hoja" && !pendiente && Date.now() - ultimoEnvio > 150) comprobar();
+        const e = estado(), lado = Math.max(w, h);
+        const quieto = antes && antes.hoja && antes.hoja.esquinas && r.hoja && r.hoja.esquinas && distancia(antes.hoja.esquinas, r.hoja.esquinas, lado) < 0.015;
+        if (e.estado === "ok" && quieto) { if (!okDesde) okDesde = Date.now(); } else okDesde = 0;
+        mensaje(e.mensaje || MENSAJES.buscar, e.estado === "ok" ? VERDE : rapido.estado === "hoja" || ["alejate", "frente"].includes(rapido.estado) ? AMARILLO : ROJO);
+        $(".asis-disparo").disabled = e.estado !== "ok";
         if ((Date.now() - inicio) / 1000 > SEGUNDOS_PARA_FORZAR) $(".asis-forzar").hidden = false;
-        if (aciertos >= ACIERTOS_PARA_DISPARAR) { hacerFoto(false); return; }
+        if (okDesde && Date.now() - okDesde > MS_QUIETO) { hacerFoto(false); return; }
       }
-      setTimeout(() => requestAnimationFrame(bucle), 60);
+      setTimeout(seguir, 30);
     }
 
-    // Hace la foto a la máxima resolución del vídeo. Si el acta está reconocida, la endereza; si se fuerza, la deja tal cual.
+    // ---------- dibujo: silueta del acta sobre la hoja encontrada
+    function pintar() {
+      if (!activo) return;
+      const rect = dib.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+      const W = Math.round(rect.width * dpr), H = Math.round(rect.height * dpr);
+      if (dib.width !== W || dib.height !== H) { dib.width = W; dib.height = H; }
+      ctx.clearRect(0, 0, W, H);
+      const w = video.videoWidth, h = video.videoHeight;
+      if (w) {
+        // el vídeo se muestra entero («contain»): escala y márgenes para pasar de píxeles del vídeo a la pantalla
+        const esc = Math.min(W / w, H / h), ox = (W - w * esc) / 2, oy = (H - h * esc) / 2;
+        const aPantalla = ([x, y]) => [ox + x * esc, oy + y * esc];
+        const e = estado(), hoja = e.hoja && e.hoja.ok && !["buscar", "acercate"].includes(e.estado) ? e.hoja : null;
+        if (hoja && e.estado === "alejate") {
+          // el acta se sale de la imagen: solo el contorno de lo que se ve, y la guía en el centro
+          dibujadas = null; guia(W, H, dpr);
+          ctx.strokeStyle = `rgba(${AMARILLO},.9)`; ctx.lineWidth = 4 * dpr; ctx.beginPath();
+          hoja.esquinas.map(aPantalla).forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath(); ctx.stroke();
+        } else if (hoja) {
+          // las esquinas dibujadas se acercan a las reales poco a poco: el dibujo sigue a la cámara sin dar saltos
+          const real = hoja.esquinas.map(aPantalla);
+          dibujadas = dibujadas ? dibujadas.map((p, i) => [p[0] + (real[i][0] - p[0]) * 0.5, p[1] + (real[i][1] - p[1]) * 0.5]) : real;
+          const giro = e.est ? e.est.giro : (hoja.ancho > hoja.alto ? 1 : 0);
+          // verde fijo si todo encaja; si no, amarillo que parpadea suavemente
+          const alfa = e.estado === "ok" ? 1 : 0.55 + 0.45 * Math.sin(Date.now() / 160);
+          dibujarSilueta(proyector(dibujadas, giro), e.estado === "ok" ? VERDE : AMARILLO, alfa, dpr);
+        } else { dibujadas = null; guia(W, H, dpr); }
+      }
+      requestAnimationFrame(pintar);
+    }
+
+    // Silueta proyectada sobre la hoja: contorno, cabecera, recuadros, rejilla y la zona que se tapará
+    function dibujarSilueta(P, color, alfa, dpr) {
+      const pol = pts => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath(); };
+      const caja = ([x, y, ancho, alto]) => pol([P(x, y), P(x + ancho, y), P(x + ancho, y + alto), P(x, y + alto)]);
+      const linea = (a, b) => { ctx.beginPath(); ctx.moveTo(...P(...a)); ctx.lineTo(...P(...b)); ctx.stroke(); };
+      ctx.fillStyle = "rgba(0,0,0,.55)"; for (const z of zonasTapado([[0, 0.27, 0.29, 0.7]])) { caja(z); ctx.fill(); }
+      const S = SILUETA;
+      ctx.strokeStyle = `rgba(${color},${0.75 * alfa})`; ctx.lineWidth = 1.5 * dpr;
+      caja(S.cabecera); ctx.stroke(); for (const x of S.divisiones) linea([x, S.cabecera[1]], [x, S.cabecera[1] + S.cabecera[3]]);
+      for (const r of S.recuadros) { caja(r); ctx.stroke(); }
+      const [rx, ry, rw, rh] = S.rejilla; caja(S.rejilla); ctx.stroke();
+      for (const x of S.columnas) linea([x, ry], [x, ry + rh]);
+      linea([rx, S.titulos], [rx + rw, S.titulos]);
+      ctx.strokeStyle = `rgba(${color},${0.3 * alfa})`; ctx.lineWidth = 1 * dpr;
+      for (let y = S.titulos + 0.04; y < ry + rh - 0.01; y += 0.04) linea([rx, y], [rx + rw, y]);
+      ctx.strokeStyle = `rgba(${color},${alfa})`; ctx.lineWidth = 5 * dpr; caja([0, 0, 1, 1]); ctx.stroke();
+    }
+    // Sin hoja a la vista: un A4 vertical en el centro con la misma silueta, como guía de encuadre
+    function guia(W, H, dpr) {
+      const aw = Math.min(H * 0.72 / A4, W * 0.9), alto = aw * A4, x0 = (W - aw) / 2, y0 = (H - alto) / 2;
+      dibujarSilueta((fx, fy) => [x0 + fx * aw, y0 + fy * alto], "255,255,255", 0.6, dpr);
+    }
+
+    // ---------- foto: a la máxima resolución del vídeo; enderezada si el acta está reconocida
     async function hacerFoto(forzada) {
       if (haciendo) return; haciendo = true;
       const fondo = document.createElement("div"); fondo.className = "asis-hecho"; fondo.textContent = "Preparando la foto…"; $(".asis-vista").appendChild(fondo);
       await new Promise(r => setTimeout(r, 30));
-      const w = video.videoWidth, h = video.videoHeight, total = document.createElement("canvas"); total.width = w; total.height = h;
-      const ct = total.getContext("2d", { willReadFrequently: true }); ct.drawImage(video, 0, 0, w, h);
-      let r = null;
-      if (!forzada) {
-        // se vuelve a analizar exactamente este fotograma, para que las esquinas casen con la foto
-        const f = fotograma(); r = f ? evaluar(f.p, f.m) : null; if (!r || r.estado !== "ok") r = ultimo && ultimo.estado === "ok" ? ultimo : null;
-      }
-      if (!r) { terminar({ canvas: total, reconocida: false }); return; }
-      const k = w / peq.width, esq = r.hoja.esquinas.map(([x, y]) => [x * k, y * k]);
-      const alto = Math.round(ANCHO_FOTO * A4), recta = enderezar(ct.getImageData(0, 0, w, h), esq, ANCHO_FOTO, alto, r.est.giro);
-      const salida = document.createElement("canvas"); salida.width = ANCHO_FOTO; salida.height = alto;
-      salida.getContext("2d").putImageData(new ImageData(recta.data, ANCHO_FOTO, alto), 0, 0);
+      const w = video.videoWidth, h = video.videoHeight, [total, ct] = lienzo(); total.width = w; total.height = h; ct.drawImage(video, 0, 0, w, h);
+      const e = estado();
+      if (forzada || e.estado !== "ok") { terminar({ canvas: total, reconocida: false }); return; }
+      // esquinas precisas de este mismo fotograma (imagen de 360 px); si no salen, las de la última comprobación
+      const s = 360 / Math.max(w, h); cPeq.width = Math.round(w * s); cPeq.height = Math.round(h * s); xPeq.drawImage(total, 0, 0, cPeq.width, cPeq.height);
+      const f = evaluarHoja(xPeq.getImageData(0, 0, cPeq.width, cPeq.height));
+      let esq = e.esquinasFinas || e.hoja.esquinas;
+      if (f.estado === "hoja") { const k = w / cPeq.width, nuevas = f.hoja.esquinas.map(([x, y]) => [x * k, y * k]); if (distancia(nuevas, esq, Math.max(w, h)) < 0.04) esq = nuevas; }
+      const alto = Math.round(ANCHO_FOTO * A4), recta = enderezar(ct.getImageData(0, 0, w, h), esq, ANCHO_FOTO, alto, e.est.giro);
+      const [salida, cs] = lienzo(); salida.width = ANCHO_FOTO; salida.height = alto;
+      cs.putImageData(new ImageData(recta.data, ANCHO_FOTO, alto), 0, 0);
       terminar({ canvas: salida, reconocida: true });
     }
   });
