@@ -431,7 +431,16 @@ table.comp tr.difiere td{background:var(--warn-soft)}
           <div><label for="dbProv">Provincia</label><select id="dbProv"><option value="">Elige…</option></select></div>
           <div><label for="dbMuni">Municipio</label><input type="text" id="dbMuni" list="dbMuniLista" placeholder="Escribe su nombre" autocomplete="off" disabled><datalist id="dbMuniLista"></datalist></div>
         </div>
-        <div style="margin-top:8px"><label for="dbMesa">Mesa</label><select id="dbMesa" disabled><option value="">Elige el municipio</option></select></div>
+        <div id="dbBusca" class="hide" style="margin-top:8px">
+          <label for="dbCol">Tu colegio electoral</label>
+          <div class="busca"><input type="text" id="dbCol" placeholder="Nombre del colegio o calle" autocomplete="off" spellcheck="false"></div>
+          <div class="grid2" style="margin-top:8px">
+            <div><label for="dbDist">o por distrito</label><select id="dbDist"></select></div>
+            <div><label for="dbSecc">y sección</label><select id="dbSecc"></select></div>
+          </div>
+          <p class="meta" style="margin:6px 0 0">El distrito, la sección y la letra de la mesa salen en la tarjeta censal y en el propio acta.</p>
+          <div id="dbLista" style="margin-top:8px"></div>
+        </div>
       </div>
       <div class="card" style="margin-bottom:14px"><h2>Por provincia</h2><div class="tablewrap"><table id="tDiscProv"></table></div></div>
       <div class="card"><h2>Qué significa cada resultado</h2><div class="meta" id="discLeyenda"></div></div>
@@ -1373,17 +1382,36 @@ async function verDiscrepancias(p,refresco){
     $("discLista").querySelectorAll("tr.link").forEach(tr=>tr.onclick=()=>{ DESDE_DISC=p; location.hash="mesa="+tr.dataset.id; }); };
   $("discMuni").oninput=pintar; if(!refresco) $("discMuni").value=""; pintar();
 }
-// «Busca tu mesa»: provincia, municipio y mesa con las listas estáticas (no consulta la base de datos)
-let BD_REF=null;
+// «Busca tu mesa»: provincia y municipio; después, el colegio por su nombre o su calle (como en «Me apunto») o el distrito y
+// la sección. Cada colegio muestra sus mesas con el resultado de la comparación. Todo sale de listas estáticas.
+let BD={ref:null,cols:null,disc:null,muni:null};
 function buscadorDisc(){ const sp=$("dbProv"); if(sp.options.length<=1) sp.innerHTML='<option value="">Elige…</option>'+[...PROVS].sort((a,b)=>natural(a.nombre).localeCompare(natural(b.nombre),"es")).map(x=>`<option value="${x.prov}">${esc(natural(x.nombre))}</option>`).join("");
-  sp.onchange=async()=>{ $("dbMuni").value=""; $("dbMesa").innerHTML='<option value="">Elige el municipio</option>'; $("dbMesa").disabled=true; if(!sp.value){ $("dbMuni").disabled=true; return; }
-    BD_REF=await getJSON(`/data/mesas/${sp.value}.json`); $("dbMuni").disabled=false;
-    $("dbMuniLista").innerHTML=Object.values(BD_REF.municipios).map(n=>`<option value="${esc(natural(n))}">`).join(""); $("dbMuni").focus(); };
-  $("dbMuni").oninput=()=>{ if(!BD_REF) return; const q=norm($("dbMuni").value); const k=Object.keys(BD_REF.municipios).find(c=>norm(natural(BD_REF.municipios[c]))===q); if(!k) return;
-    const ms=BD_REF.mesas.filter(([id])=>id.split("-")[1]===k);
-    $("dbMesa").innerHTML='<option value="">Elige tu mesa</option>'+ms.map(([id,,loc])=>{ const t=id.split("-"); return `<option value="${id}">Dto. ${Number(t[2])} · Secc. ${seccTxt(t[3])} · Mesa ${t[4]}${loc?" · "+esc(loc):""}</option>`; }).join("");
-    $("dbMesa").disabled=false; if(ms.length===1){ $("dbMesa").value=ms[0][0]; $("dbMesa").onchange(); } };
-  $("dbMesa").onchange=()=>{ if($("dbMesa").value){ DESDE_DISC=""; location.hash="mesa="+$("dbMesa").value; } }; }
+  sp.onchange=async()=>{ $("dbMuni").value=""; $("dbBusca").classList.add("hide"); BD.muni=null; if(!sp.value){ $("dbMuni").disabled=true; return; }
+    const p=sp.value; const [ref,cols,disc]=await Promise.all([getJSON(`/data/mesas/${p}.json`),cargarColegios(p),cargarDisc(p)]); if(sp.value!==p) return;
+    BD={ref,cols,disc,muni:null}; $("dbMuni").disabled=false;
+    $("dbMuniLista").innerHTML=Object.values(ref.municipios).map(n=>`<option value="${esc(natural(n))}">`).join(""); $("dbMuni").focus(); };
+  $("dbMuni").oninput=()=>{ if(!BD.ref) return; const q=norm($("dbMuni").value); const k=Object.keys(BD.ref.municipios).find(c=>norm(natural(BD.ref.municipios[c]))===q);
+    if(!k){ $("dbBusca").classList.add("hide"); BD.muni=null; return; } if(BD.muni===k) return; BD.muni=k;
+    const ms=BD.ref.mesas.filter(([id])=>id.split("-")[1]===k), dists=[...new Set(ms.map(([id])=>id.split("-")[2]))].sort();
+    $("dbDist").innerHTML='<option value="">Todos</option>'+dists.map(d=>`<option value="${d}">Distrito ${Number(d)}</option>`).join(""); $("dbDist").disabled=dists.length<2;
+    $("dbSecc").innerHTML='<option value="">Todas</option>'; $("dbSecc").disabled=true; $("dbCol").value="";
+    $("dbBusca").classList.remove("hide"); pintarBusqueda(); };
+  $("dbCol").oninput=()=>{ $("dbDist").value=""; $("dbSecc").value=""; $("dbSecc").disabled=true; pintarBusqueda(); };
+  $("dbDist").onchange=()=>{ $("dbCol").value=""; const d=$("dbDist").value;
+    const ss=[...new Set(BD.ref.mesas.filter(([id])=>id.split("-")[1]===BD.muni&&id.split("-")[2]===d).map(([id])=>id.split("-")[3]))].sort();
+    $("dbSecc").innerHTML='<option value="">Todas</option>'+ss.map(x=>`<option value="${x}">Sección ${seccTxt(x)}</option>`).join(""); $("dbSecc").disabled=!d; pintarBusqueda(); };
+  $("dbSecc").onchange=pintarBusqueda; }
+function pintarBusqueda(){ const k=BD.muni; if(!k) return;
+  const cols=((BD.cols&&BD.cols.municipios)||{})[k]||[], q=norm($("dbCol").value), d=$("dbDist").value, sc=$("dbSecc").value;
+  const casoDe=id=>BD.disc&&BD.disc.casos.find(c=>c.mesas.some(m=>m.id===id));
+  let lista=cols.filter(c=>(!q||norm(c[1]+" "+(c[2]||"")).includes(q))&&(!d||c[4].some(x=>x.startsWith(d+"-")))&&(!sc||c[4].includes(d+"-"+sc)));
+  if(!q&&!d&&cols.length>30){ $("dbLista").innerHTML=`<p class="meta">${fmt(cols.length)} colegios en este municipio: escribe el nombre del colegio o la calle, o elige el distrito.</p>`; return; }
+  if(!lista.length){ $("dbLista").innerHTML='<p class="meta">No hay ningún colegio con esa búsqueda.</p>'; return; }
+  const extra=lista.length>30?`<p class="meta">Se muestran 30 de ${fmt(lista.length)}: afina la búsqueda.</p>`:""; lista=lista.slice(0,30);
+  $("dbLista").innerHTML=lista.map(c=>{ const ms=BD.ref.mesas.filter(([id,,loc])=>id.split("-")[1]===k&&String(loc||"").trim()===c[1]&&c[4].includes(id.split("-").slice(2,4).join("-"))&&(!sc||id.split("-")[3]===sc));
+    return `<div class="card" style="margin:8px 0; padding:10px 12px"><b>${esc(c[1])}</b><div class="meta">${esc(c[2]||"")}</div><table style="margin-top:4px">`+
+      ms.map(([id])=>{ const t=id.split("-"), cs=casoDe(id); return `<tr class="link" data-id="${id}"><td>Mesa ${t[4]} · Dto. ${Number(t[2])} · Secc. ${seccTxt(t[3])}</td><td style="text-align:right">${cs?`<b>${DISC[cs.tipo].ico} ${DISC[cs.tipo].t}</b>`:'<span class="meta">sin comparar</span>'} ›</td></tr>`; }).join("")+`</table></div>`; }).join("")+extra;
+  $("dbLista").querySelectorAll("tr.link").forEach(tr=>tr.onclick=()=>{ DESDE_DISC=""; location.hash="mesa="+tr.dataset.id; }); }
 // Bloque de la ficha de una mesa: su sección comparada con el dato oficial
 function tablaDisc(caso,cands){ const sig=Object.fromEntries(cands.map(k=>[k.codigo,k.siglas])); const completa=caso.tipo==="difiere"||caso.tipo==="coincide";
   const filas=[["Votantes","votantes"],["Nulos","nulos"],["En blanco","blanco"]].map(([t,k])=>({t,a:caso.acta[k],o:caso.oficial[k],r:caso.resta[k]}));
