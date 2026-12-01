@@ -152,6 +152,115 @@ export function buscarHoja(img) {
   return { ok: true, esquinas, area, tocaBorde, cortaActa, ancho, alto, angulos, relleno: cand[0].area / (areaPoligono(esquinas) || 1) };
 }
 
+// ---------------------------------------------------------------- 1 bis. la hoja por sus líneas impresas
+// Cuando el acta está sobre un fondo blanco (una pared, una puerta, otros papeles), el papel no se distingue del fondo.
+// Entonces se busca el recuadro de la rejilla de candidaturas: sus cuatro bordes son líneas largas impresas que se ven
+// igual con cualquier fondo. Como el sitio de la rejilla en el acta es conocido (REJILLA, en fracciones de la hoja),
+// a partir de sus esquinas se calcula dónde están las del papel. Así, además, la columna de nombres y firmas (a la
+// izquierda de la rejilla) queda siempre en su sitio en la foto enderezada, aunque el acta esté impresa más grande o
+// más pequeña.
+export const REJILLA = { izq: 0.277, der: 0.962, arriba: 0.338, abajo: 0.955 };
+
+// Tinta: píxeles bastante más oscuros que la media de su alrededor (así da igual la luz)
+export function mascaraTinta(gris, w, h, r, k) {
+  const integral = new Float64Array((w + 1) * (h + 1));
+  for (let y = 0; y < h; y++) { let fila = 0; for (let x = 0; x < w; x++) { fila += gris[y * w + x]; integral[(y + 1) * (w + 1) + x + 1] = integral[y * (w + 1) + x + 1] + fila; } }
+  const m = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1), y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+    const s = integral[y1 * (w + 1) + x1] - integral[y0 * (w + 1) + x1] - integral[y1 * (w + 1) + x0] + integral[y0 * (w + 1) + x0];
+    m[y * w + x] = gris[y * w + x] < (s / ((x1 - x0) * (y1 - y0))) * k ? 1 : 0;
+  }
+  return m;
+}
+
+// Líneas rectas largas (transformada de Hough): para cada ángulo cercano a «casi horizontal» o «casi vertical», cuenta
+// cuántos píxeles de tinta caen en cada recta. Devuelve las rectas con más apoyo, con sus extremos y su longitud.
+export function lineasRectas(m, w, h, vertical) {
+  const angs = []; for (let a = -30; a <= 30; a += 1) angs.push((vertical ? a : 90 + a) * Math.PI / 180);
+  const diag = Math.ceil(Math.hypot(w, h)), nr = 2 * diag + 1, acc = new Uint16Array(angs.length * nr);
+  const cs = angs.map(Math.cos), sn = angs.map(Math.sin);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (!m[y * w + x]) continue;
+    for (let a = 0; a < angs.length; a++) acc[a * nr + Math.round(x * cs[a] + y * sn[a]) + diag]++;
+  }
+  // picos: máximos locales con apoyo suficiente
+  const min = (vertical ? h : w) * 0.25, picos = [];
+  for (let a = 0; a < angs.length; a++) for (let r = 1; r < nr - 1; r++) {
+    const v = acc[a * nr + r]; if (v < min) continue; let max = true;
+    for (let da = -2; da <= 2 && max; da++) for (let dr = -3; dr <= 3; dr++) { const aa = a + da; if ((da || dr) && aa >= 0 && aa < angs.length && acc[aa * nr + r + dr] > v) { max = false; break; } }
+    if (max) picos.push({ t: angs[a], r: r - diag, v });
+  }
+  picos.sort((p, q) => q.v - p.v);
+  // para cada recta, el tramo continuo más largo de tinta (con huecos pequeños): sus extremos y su longitud
+  return picos.slice(0, 40).map(p => {
+    const c = Math.cos(p.t), s = Math.sin(p.t), dx = -s, dy = c, x0 = p.r * c, y0 = p.r * s;
+    let mejor = null, ini = null, ultimo = null, hueco = 0; const paso = 1, maxHueco = Math.max(w, h) * 0.03;
+    for (let t = -diag; t <= diag; t += paso) {
+      const x = Math.round(x0 + t * dx), y = Math.round(y0 + t * dy); if (x < 1 || y < 1 || x >= w - 1 || y >= h - 1) continue;
+      const tinta = m[y * w + x] || m[(y - 1) * w + x] || m[(y + 1) * w + x] || m[y * w + x - 1] || m[y * w + x + 1];
+      if (tinta) { if (ini === null) ini = t; ultimo = t; hueco = 0; }
+      else if (ini !== null && ++hueco > maxHueco) { if (!mejor || ultimo - ini > mejor[1] - mejor[0]) mejor = [ini, ultimo]; ini = null; hueco = 0; }
+    }
+    if (ini !== null && (!mejor || ultimo - ini > mejor[1] - mejor[0])) mejor = [ini, ultimo];
+    if (!mejor) return null;
+    const a = [x0 + mejor[0] * dx, y0 + mejor[0] * dy], b = [x0 + mejor[1] * dx, y0 + mejor[1] * dy];
+    return { t: p.t, r: p.r, a, b, largo: mejor[1] - mejor[0] };
+  }).filter(Boolean);
+}
+const corte = (l1, l2) => { const a1 = Math.cos(l1.t), b1 = Math.sin(l1.t), a2 = Math.cos(l2.t), b2 = Math.sin(l2.t), d = a1 * b2 - a2 * b1;
+  return Math.abs(d) < 1e-6 ? null : [(l1.r * b2 - l2.r * b1) / d, (a1 * l2.r - a2 * l1.r) / d]; };
+
+export function buscarHojaPorLineas(img) {
+  const { gris, w, h } = grises(img);
+  const m = mascaraTinta(gris, w, h, Math.max(4, Math.round(Math.max(w, h) / 40)), 0.85);
+  const hs = lineasRectas(m, w, h, false), vs = lineasRectas(m, w, h, true);
+  const no = { ok: false, motivo: "sin_lineas" };
+  if (hs.length < 2 || vs.length < 2) return no;
+  const xm = l => (l.a[0] + l.b[0]) / 2, ym = l => (l.a[1] + l.b[1]) / 2;
+  const yMin = l => Math.min(l.a[1], l.b[1]), yMax = l => Math.max(l.a[1], l.b[1]), xMin = l => Math.min(l.a[0], l.b[0]), xMax = l => Math.max(l.a[0], l.b[0]);
+  const maxV = Math.max(...vs.map(l => l.largo)), largas = vs.filter(l => l.largo > maxV * 0.4);
+  // x de una recta casi vertical a la altura y
+  const xEn = (l, y) => (l.r - y * Math.sin(l.t)) / Math.cos(l.t);
+  // Cuántas líneas horizontales empiezan (lado «a») o terminan (lado «b») en una vertical: las filas de la rejilla
+  // empiezan en su borde izquierdo y acaban en el derecho. Así no se confunde con otras líneas largas (un marco
+  // alrededor del impreso, el borde de otra hoja).
+  const tol = Math.max(w, h) * 0.025;
+  const filas = (v, lado) => hs.filter(l => { const p = (l.a[0] < l.b[0]) === (lado === "a") ? l.a : l.b; return Math.abs(p[0] - xEn(v, p[1])) < tol && p[1] > yMin(v) - tol && p[1] < yMax(v) + tol; });
+  const puntuadas = largas.map(v => ({ v, ini: filas(v, "a").length, fin: filas(v, "b").length }));
+  const der = puntuadas.reduce((p, q) => q.fin > p.fin || (q.fin === p.fin && xm(q.v) > xm(p.v)) ? q : p);
+  // borde izquierdo: a la izquierda del derecho, a una distancia propia de la rejilla (su ancho es unas 0,8 veces su
+  // alto en la imagen) y con muchas filas que empiezan en él
+  const izqs = puntuadas.filter(c => c !== der && xm(der.v) - xm(c.v) > der.v.largo * 0.45 && xm(der.v) - xm(c.v) < der.v.largo * 1.15);
+  if (!izqs.length || der.fin < 4) return no;
+  // (la columna de los números de fila tiene dos líneas casi juntas donde empiezan filas: vale la de más a la izquierda)
+  const maxIni = Math.max(...izqs.map(c => c.ini)); if (maxIni < 4) return no;
+  const izqC = izqs.filter(c => c.ini >= maxIni * 0.5).reduce((p, q) => xm(q.v) < xm(p.v) ? q : p);
+  const izq = izqC.v, derL = der.v;
+  // arriba y abajo: entre las filas que van de un borde al otro, la más alta y la más baja
+  const cruzan = filas(izq, "a").filter(l => filas(derL, "b").includes(l));
+  if (cruzan.length < 3) return no;
+  let abajo = cruzan.reduce((p, q) => ym(q) > ym(p) ? q : p); const arriba = cruzan.reduce((p, q) => ym(q) < ym(p) ? q : p);
+  // si la última fila no se ha visto, los bordes verticales de la rejilla bajan más: se usa su final
+  const fin = Math.min(yMax(izq), yMax(derL));
+  if (fin - ym(abajo) > h * 0.015) abajo = { t: abajo.t, r: xm(abajo) * Math.cos(abajo.t) + fin * Math.sin(abajo.t), a: abajo.a, b: abajo.b };
+  if (ym(abajo) - ym(arriba) < derL.largo * 0.6) return no;
+  const rej = [corte(arriba, izq), corte(arriba, derL), corte(abajo, derL), corte(abajo, izq)];
+  if (rej.some(p => !p)) return no;
+  // de las cuatro esquinas de la rejilla a las cuatro esquinas del papel
+  const R = REJILLA, P = proyectorDesde(rej, [[R.izq, R.arriba], [R.der, R.arriba], [R.der, R.abajo], [R.izq, R.abajo]]);
+  const esquinas = [P(0, 0), P(1, 0), P(1, 1), P(0, 1)], cab = [P(0.03, 0.03), P(0.97, 0.03)];
+  const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const anchoH = (d(esquinas[0], esquinas[1]) + d(esquinas[3], esquinas[2])) / 2, altoH = (d(esquinas[0], esquinas[3]) + d(esquinas[1], esquinas[2])) / 2;
+  const angulos = esquinas.map((p, i) => { const a = esquinas[(i + 3) % 4], b = esquinas[(i + 1) % 4];
+    const v1 = [a[0] - p[0], a[1] - p[1]], v2 = [b[0] - p[0], b[1] - p[1]];
+    return Math.acos(Math.max(-1, Math.min(1, (v1[0] * v2[0] + v1[1] * v2[1]) / (Math.hypot(...v1) * Math.hypot(...v2) || 1)))) * 180 / Math.PI; });
+  // lo impreso (la rejilla y la cabecera) tiene que estar dentro de la imagen; el margen del papel puede salirse
+  const fuera = ([x, y]) => x < 1 || y < 1 || x > w - 2 || y > h - 2;
+  const cortaActa = [...rej, ...cab].some(fuera);
+  return { ok: true, porLineas: true, esquinas, rejilla: rej, area: areaPoligono(esquinas) / (w * h), tocaBorde: cortaActa ? 1 : 0, cortaActa, ancho: anchoH, alto: altoH, angulos };
+}
+
 // ---------------------------------------------------------------- 2. enderezar
 // Homografía: transforma las cuatro esquinas del rectángulo de destino en las cuatro esquinas encontradas.
 function homografia(dst, src) {
@@ -168,6 +277,13 @@ function homografia(dst, src) {
     for (let r = 0; r < 8; r++) if (r !== c) { const f = A[r][c] / A[c][c]; for (let k = c; k < 8; k++) A[r][k] -= f * A[c][k]; b[r] -= f * b[c]; }
   }
   const s = b.map((v, i) => v / A[i][i]); return [...s, 1];
+}
+
+// Función que lleva puntos del cuadrilátero «desde» (en coordenadas de la hoja) a la imagen, sabiendo que esos puntos
+// de la hoja caen en «imagen»
+function proyectorDesde(imagen, desde) {
+  const H = homografia(desde, imagen);
+  return (fx, fy) => { const z = H[6] * fx + H[7] * fy + 1; return [(H[0] * fx + H[1] * fy + H[2]) / z, (H[3] * fx + H[4] * fy + H[5]) / z]; };
 }
 
 // Devuelve una función que lleva un punto de la hoja enderezada (fracciones de ancho y alto) a su sitio en la imagen
@@ -194,9 +310,9 @@ export function reducir(img, lado) {
 // Silueta aproximada del acta (fracciones de la hoja), para dibujarla sobre la cámara como guía: la fila de casillas
 // de la cabecera, los tres recuadros, la rejilla con sus columnas y la columna de nombres y firmas.
 export const SILUETA = {
-  cabecera: [0.03, 0.035, 0.94, 0.04], divisiones: [0.22, 0.48, 0.68, 0.82],
-  recuadros: [[0.03, 0.115, 0.27, 0.135], [0.33, 0.115, 0.30, 0.11], [0.66, 0.115, 0.31, 0.06]],
-  rejilla: [0.305, 0.29, 0.665, 0.665], columnas: [0.335, 0.61, 0.885], titulos: 0.335,
+  cabecera: [0.04, 0.047, 0.92, 0.048], divisiones: [0.23, 0.53, 0.72, 0.83],
+  recuadros: [[0.04, 0.152, 0.30, 0.13], [0.356, 0.152, 0.31, 0.10], [0.677, 0.14, 0.285, 0.05]],
+  rejilla: [0.277, 0.30, 0.685, 0.655], columnas: [0.339, 0.582, 0.88], titulos: 0.338,
 };
 
 // Endereza la hoja: devuelve una imagen nueva de ancho x alto con el acta plana. «giro» (0, 1, 2, 3) son cuartos de
@@ -374,9 +490,10 @@ export const MENSAJES = {
 };
 export const MIN_NITIDEZ = 60;
 // Primera parte, rápida: la hoja (se puede hacer en cada fotograma, con una imagen pequeña)
-export function evaluarHoja(peq) {
+export function evaluarHoja(peq) { return revisarHoja(buscarHoja(peq)); }
+// Comprobaciones de la hoja encontrada (por el papel o por las líneas): si se ve entera, de frente y con forma de A4
+export function revisarHoja(hoja) {
   const r = (estado, extra = {}) => ({ estado, mensaje: MENSAJES[estado], ...extra });
-  const hoja = buscarHoja(peq);
   if (!hoja.ok) return r("buscar", { hoja });
   if (hoja.area < 0.25) return r("acercate", { hoja });
   // se sale de la imagen algo más que el margen en blanco del papel
@@ -386,6 +503,18 @@ export function evaluarHoja(peq) {
   // proporción de un A4 con margen para la perspectiva y para el margen del papel que pueda quedar fuera
   if (prop < 1.15 || prop > 1.8) return r(hoja.tocaBorde ? "alejate" : "buscar", { hoja });
   return r("hoja", { hoja });
+}
+// Búsqueda completa (en segundo plano): por las líneas de la rejilla, con una imagen algo más grande (480 px), y si
+// no salen, por el papel. Una hoja «dudosa» por el papel es la que no sale o la que ocupa casi toda la imagen (el
+// papel se ha juntado con un fondo blanco).
+export const hojaDudosa = h => h.estado !== "hoja" || h.hoja.area > 0.85;
+export function evaluarHojaCompleta(peq, med) {
+  // primero por las líneas de la rejilla, que no dependen del fondo; si no salen, por el papel
+  const h = evaluarHoja(peq);
+  const m = reducir(med, 480), l = buscarHojaPorLineas(m); if (!l.ok) return h;
+  const k = peq.width / m.width, esc = p => [p[0] * k, p[1] * k];
+  const hl = revisarHoja({ ...l, esquinas: l.esquinas.map(esc), rejilla: l.rejilla.map(esc), ancho: l.ancho * k, alto: l.alto * k });
+  return hl.estado === "hoja" || hojaDudosa(h) ? hl : h;
 }
 // Segunda parte, más lenta: la rejilla, la nitidez y los reflejos, con el fotograma más grande
 export function evaluarEstructura(med, esq, apaisada) {
@@ -399,7 +528,7 @@ export function evaluarEstructura(med, esq, apaisada) {
   return r("ok", { est, nit, ref });
 }
 export function evaluar(peq, med) {
-  const h = evaluarHoja(peq); if (h.estado !== "hoja") return h;
+  const h = evaluarHojaCompleta(peq, med); if (h.estado !== "hoja") return h;
   const s = med.width / peq.width, esq = h.hoja.esquinas.map(([x, y]) => [x * s, y * s]);
   return { ...evaluarEstructura(med, esq, h.hoja.ancho > h.hoja.alto), hoja: h.hoja };
 }

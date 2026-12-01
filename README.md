@@ -300,7 +300,10 @@ Con `ASISTENTE = "1"` el formulario ofrece «Hacer la foto con ayuda»: la cáma
 solo se hace cuando se reconoce el acta entera. Todo se calcula en el móvil (`public/asistente/`); el servidor recibe
 la foto final como siempre. La cámara normal sigue disponible como segunda opción.
 
-- `detector.js` busca la hoja (zona clara y poco coloreada) y sus cuatro esquinas, la endereza con la forma de un A4 y
+- `detector.js` busca la hoja de dos maneras: por el recuadro de la rejilla (sus cuatro bordes son líneas impresas y
+  en él empiezan y acaban las filas; como su sitio en el acta es conocido, de ahí salen las esquinas del papel), que
+  funciona con cualquier fondo, también blanco; y, si no sale, por el papel (zona clara y poco coloreada). Si lo que se
+  sale de la imagen es solo el margen en blanco del papel, el acta se da por entera. Después la endereza con la forma de un A4 y
   comprueba que tiene la rejilla de candidaturas: muchas líneas horizontales en la mitad derecha que llegan casi al
   pie. No depende de la altura de las filas ni del número de candidaturas. También decide si el acta está del revés o
   de lado, y avisa si sale borrosa o con un reflejo sobre las cifras.
