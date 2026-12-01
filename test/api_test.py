@@ -577,4 +577,14 @@ if __name__ == "__main__":
     check("invalidadas: cambiar el motivo a «Es un acta del Senado»", any(e["hash"] == hsen and e["motivo"] == "Es un acta del Senado" for x in q["mesas"] for e in x["envios"]) and len(q2["mesas"]) >= len(q["mesas"]), q["motivos"])
     s, r = get("/admin/api/acciones?mesa=" + msp, admin=True)
     check("y el cambio de motivo queda en el registro", r["acciones"][0]["motivo"] == "Es un acta del Senado" and r["acciones"][1]["motivo"] == "No es un acta", r["acciones"][:2])
+    # ---- Muestra de fotos para descargar: retiradas incluidas, sin las de contenido inapropiado ni datos de quien envía
+    s, r = post_envio(cifras_ain(), variante=995, ip="10.99.5.1", mesa=msp); hina = r["hash"]; cron()
+    get("/admin/api/decision", admin=True, method="POST", body={"hash": hina, "decision": "invalida", "motivo": "Contenido inapropiado"})
+    s, mu = get("/admin/api/muestra?n=300", admin=True); hs = [f["hash"] for f in mu.get("fotos", [])]
+    check("muestra: lista fotos al azar y retiradas", s == 200 and any(f["grupo"] == "azar" for f in mu["fotos"]) and any(f["hash"] == hsen and f["grupo"] == "retirada" and f["motivo"] == "Es un acta del Senado" for f in mu["fotos"]), len(hs))
+    check("muestra: cada foto una sola vez", len(hs) == len(set(hs)))
+    check("muestra: deja fuera las retiradas por contenido inapropiado", hina not in hs)
+    check("muestra: no incluye datos de quien envía", all(set(f) == {"grupo", "hash", "mesa_id", "estado", "motivo", "avisos", "ia_es_acta"} for f in mu["fotos"]), mu["fotos"][:1])
+    s, _ = get("/admin/api/muestra")
+    check("muestra: sin la contraseña del panel no se puede pedir", s == 401, s)
     print("\nRESULTADO:", "todo correcto" if ok else "HAY FALLOS")

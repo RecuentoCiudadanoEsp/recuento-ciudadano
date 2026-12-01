@@ -66,6 +66,7 @@ td.ia{color:var(--muted)} td.iadif{background:var(--bad-soft); color:var(--bad);
       <button id="btnOficial">Cargar dato oficial…</button><input type="file" id="fOficial" accept=".json,application/json" multiple hidden>
       <button id="btnOfiDemo">Inventar dato oficial (pruebas)</button>
       <button id="btnApDemo">Inventar apuntados (pruebas)</button>
+      <button id="btnMuestra">Descargar muestra de fotos</button>
       <span class="meta" id="stats"></span>
     </div>
     <div id="cola"></div>
@@ -372,6 +373,41 @@ $("btnOfiDemo").onclick=async()=>{ const n=(prompt("Inventa un «dato oficial» 
   for(let i=1;i<=52;i++){ const p=String(i).padStart(2,"0"); alertar(`Provincia ${p}…`); const r=await api("oficial_demo",{method:"POST",body:JSON.stringify({prov:p,nivel:n})});
     if(!r.ok){ alertar(r.error==="solo_en_modo_pruebas"?"Solo en modo pruebas.":"Error: "+r.error); return; } }
   alertar("Dato oficial inventado en las 52 provincias."); };
+// Muestra de fotos: el servidor elige fotos al azar (y retiradas y en cuarentena) y este navegador las descarga una a
+// una y las junta en un ZIP, con un índice en CSV. Sirve para estudiar cómo salen las fotos reales.
+$("btnMuestra").onclick=async()=>{ const n=prompt("¿Cuántas fotos al azar? (además se añaden hasta 60 retiradas y 40 en cuarentena)","80"); if(n===null) return;
+  const r=await api("muestra?n="+encodeURIComponent(n)); if(!r.ok){ alertar("No se ha podido preparar la muestra: "+(r.error||"")); return; }
+  const archivos=[], filas=[["archivo","grupo","mesa","estado","motivo","avisos","ia_es_acta"]], cuenta={}; let hechas=0, fallos=0;
+  const limpio=s=>String(s).normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,30);
+  const nombres=r.fotos.map(f=>{ cuenta[f.grupo]=(cuenta[f.grupo]||0)+1; const motivo=f.motivo?"_"+limpio(f.motivo.startsWith("Otro:")?"otro":f.motivo):"";
+    return `${f.grupo}${motivo}_${String(cuenta[f.grupo]).padStart(3,"0")}_${f.mesa_id}.jpg`; });
+  // Cuatro descargas a la vez: más rápido que una a una sin saturar la conexión
+  let i=0; const trabajador=async()=>{ while(i<r.fotos.length){ const k=i++, f=r.fotos[k];
+    try{ const rr=await fetch(`/admin/api/foto/${f.hash}.jpg`,{headers:{authorization:"Bearer "+TOK}}); if(!rr.ok) throw 0;
+      archivos[k]={nombre:nombres[k],datos:new Uint8Array(await rr.arrayBuffer())}; }catch{ fallos++; }
+    hechas++; alertar(`Descargando fotos: ${hechas} de ${r.fotos.length}…`); } };
+  await Promise.all([1,2,3,4].map(trabajador));
+  r.fotos.forEach((f,k)=>{ if(archivos[k]) filas.push([nombres[k],f.grupo,f.mesa_id,f.estado,f.motivo,f.avisos.join(" "),f.ia_es_acta===null?"":f.ia_es_acta?"si":"no"]); });
+  const csv="﻿"+filas.map(x=>x.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(";")).join("\r\n");
+  const lista=archivos.filter(Boolean); lista.push({nombre:"indice.csv",datos:new TextEncoder().encode(csv)});
+  const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([zipSinComprimir(lista)],{type:"application/zip"}));
+  a.download=`muestra_fotos_${new Date().toISOString().slice(0,10)}.zip`; document.body.appendChild(a); a.click(); a.remove();
+  alertar(`Muestra descargada: ${lista.length-1} fotos${fallos?` (${fallos} no se han podido descargar)`:""}.`); };
+// ZIP sin comprimir (las fotos JPEG ya van comprimidas): cabecera de cada archivo + sus datos, y al final el índice
+// del ZIP. Es el formato más simple que abren Windows, Mac y cualquier programa de ZIP.
+function zipSinComprimir(archivos){
+  const tabla=new Uint32Array(256); for(let n=0;n<256;n++){ let c=n; for(let k=0;k<8;k++) c=c&1?0xEDB88320^(c>>>1):c>>>1; tabla[n]=c>>>0; }
+  const crc32=d=>{ let c=0xFFFFFFFF; for(let i=0;i<d.length;i++) c=tabla[(c^d[i])&0xFF]^(c>>>8); return (c^0xFFFFFFFF)>>>0; };
+  const partes=[], indice=[]; let pos=0;
+  for(const f of archivos){ const nom=new TextEncoder().encode(f.nombre), crc=crc32(f.datos), tam=f.datos.length;
+    const loc=new DataView(new ArrayBuffer(30)); loc.setUint32(0,0x04034b50,true); loc.setUint16(4,20,true); loc.setUint16(6,0x0800,true);
+    loc.setUint32(14,crc,true); loc.setUint32(18,tam,true); loc.setUint32(22,tam,true); loc.setUint16(26,nom.length,true);
+    const cen=new DataView(new ArrayBuffer(46)); cen.setUint32(0,0x02014b50,true); cen.setUint16(4,20,true); cen.setUint16(6,20,true); cen.setUint16(8,0x0800,true);
+    cen.setUint32(16,crc,true); cen.setUint32(20,tam,true); cen.setUint32(24,tam,true); cen.setUint16(28,nom.length,true); cen.setUint32(42,pos,true);
+    partes.push(new Uint8Array(loc.buffer),nom,f.datos); indice.push(new Uint8Array(cen.buffer),nom); pos+=30+nom.length+tam; }
+  const tamIndice=indice.reduce((s,x)=>s+x.length,0), fin=new DataView(new ArrayBuffer(22));
+  fin.setUint32(0,0x06054b50,true); fin.setUint16(8,archivos.length,true); fin.setUint16(10,archivos.length,true); fin.setUint32(12,tamIndice,true); fin.setUint32(16,pos,true);
+  return new Blob([...partes,...indice,new Uint8Array(fin.buffer)]); }
 function alertar(t){ $("stats").textContent="⚠ "+t; }
 if(TOK){ entrar(); }
 </script>
