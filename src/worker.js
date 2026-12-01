@@ -299,6 +299,36 @@ async function servirFotoAdmin(env, tipo, hash) {
   return new Response(o.body, { headers: { "content-type": "image/jpeg", "cache-control": "private, no-store" } });
 }
 
+// ---------------------------------------------------------------- muestra de fotos para descargar
+// Lista de fotos elegidas al azar para descargarlas desde el panel en un ZIP (sirve para estudiar cómo salen las fotos
+// reales y mejorar la ayuda para hacerlas). El ZIP lo arma el propio navegador del panel, foto a foto, con la ruta
+// /admin/api/foto/…: así el servidor no tiene que juntar cientos de megas en memoria.
+// Tres grupos: fotos al azar (de cualquier estado salvo retiradas), retiradas y en cuarentena. Se dejan fuera las que
+// pueden tener contenido inapropiado o datos personales (marcadas por la lectura automática, denunciadas o retiradas
+// por esos motivos). No se incluye ningún dato de quien las envió.
+async function muestraFotos(env, url) {
+  const nAzar = Math.min(Math.max(Number(url.searchParams.get("n")) || 80, 1), 300);
+  const fuera = `e.flags NOT LIKE '%"ia_inapropiada"%' AND e.flags NOT LIKE '%"ia_no_acta"%' AND e.denuncias = 0
+    AND COALESCE(e.motivo, '') NOT IN ('Contenido inapropiado', 'Muestra datos personales', 'No es un acta')`;
+  const campos = "e.hash, e.mesa_id, e.estado, e.motivo, e.flags, e.ia";
+  const grupos = [
+    ["azar", `SELECT ${campos} FROM envios e WHERE e.estado != 'invalida' AND ${fuera} ORDER BY RANDOM() LIMIT ?`, nAzar],
+    ["retirada", `SELECT ${campos} FROM envios e WHERE e.estado = 'invalida' AND ${fuera} ORDER BY RANDOM() LIMIT ?`, 60],
+    ["cuarentena", `SELECT ${campos} FROM envios e WHERE e.estado = 'pendiente' AND e.flags NOT LIKE '%foto_aprobada%'
+      AND (e.flags LIKE '%"no_parece_acta"%' OR e.flags LIKE '%"nombres_sin_tapar"%') AND ${fuera} ORDER BY RANDOM() LIMIT ?`, 40],
+  ];
+  const vistas = new Set(), fotos = [];
+  for (const [grupo, sql, n] of grupos) {
+    for (const e of (await env.DB.prepare(sql).bind(n).all()).results) {
+      if (vistas.has(e.hash)) continue; // una misma foto solo una vez, en el primer grupo en que sale
+      vistas.add(e.hash);
+      let esActa = null; try { const l = JSON.parse(e.ia || "null"); if (l && typeof l.es_acta === "boolean") esActa = l.es_acta; } catch {}
+      fotos.push({ grupo, hash: e.hash, mesa_id: e.mesa_id, estado: e.estado, motivo: e.motivo || "", avisos: JSON.parse(e.flags || "[]"), ia_es_acta: esActa });
+    }
+  }
+  return { ok: true, fotos };
+}
+
 // ---------------------------------------------------------------- denuncias
 // Cualquiera puede denunciar una foto publicada (hasta DENUNCIAS_POR_CONEXION cada DENUNCIAS_MINUTOS minutos por conexión). Con DENUNCIAS_OCULTAR
 // redes distintas, se oculta sola
@@ -1014,6 +1044,7 @@ async function admin(req, env, url) {
     return json({ ok: true, cambios: st.length - 2 });
   }
   if (p === "recalcular" && req.method === "POST") return json(await recalcular(env));
+  if (p === "muestra" && req.method === "GET") return json(await muestraFotos(env, url));
   if (p === "aceptar_licencia_ia" && req.method === "POST") {
     // Meta exige aceptar su licencia la primera vez que se usa el modelo de visión en la cuenta.
     if (!env.AI) return json({ error: "sin_ia" }, 400);

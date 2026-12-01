@@ -61,6 +61,16 @@ with sync_playwright() as p:
     check("cola de cifras validadas con foto sin publicar se carga", pg.inner_text("#cola").strip() != "" and not pg.is_visible("#fMotivo"))
     pg.screenshot(path="/tmp/panel_sin_publicar.png")
     check("el motivo «Es un acta del Senado» está en el desplegable", pg.evaluate("() => MOTIVOS.includes('Es un acta del Senado')"))
+    # Muestra de fotos: el navegador arma un ZIP que se tiene que poder abrir, con las fotos y el índice
+    import zipfile, csv, io
+    with pg.expect_download(timeout=120000) as dl: pg.click("#btnMuestra")
+    ruta = dl.value.path(); z = zipfile.ZipFile(ruta); nombres = z.namelist()
+    malas = z.testzip(); filas = list(csv.reader(io.StringIO(z.read("indice.csv").decode("utf-8-sig")), delimiter=";"))
+    fotos = [n for n in nombres if n.endswith(".jpg")]
+    check("muestra de fotos: el ZIP se abre sin errores", malas is None and len(fotos) > 0, (len(fotos), malas))
+    check("muestra de fotos: las fotos son JPEG válidos", all(z.read(n)[:2] == b"\xff\xd8" for n in fotos))
+    check("muestra de fotos: el índice tiene una fila por foto", len(filas) == len(fotos) + 1 and filas[0][0] == "archivo", len(filas))
+    check("muestra de fotos: hay retiradas con su motivo en el nombre", any(n.startswith("retirada_") for n in fotos), fotos[:3])
     check("sin errores de JavaScript", not errs, errs)
     b.close()
 print("\nRESULTADO:", "todo correcto" if not fallos else "HAY FALLOS: " + ", ".join(fallos))

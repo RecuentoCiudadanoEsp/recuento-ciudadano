@@ -276,6 +276,15 @@ Entra en `https://tu-dominio/admin/`: primero el código de Cloudflare Access qu
 La reasignación sirve para cualquier foto, no solo para mesas nuevas, pero solo dentro de la misma provincia, porque
 las candidaturas cambian de una a otra. Cada reasignación y confirmación queda en el registro público de decisiones.
 
+**Descargar muestra de fotos** baja un ZIP con fotos elegidas al azar (el número se pide al pulsar; 80 por defecto),
+más hasta 60 retiradas y 40 en cuarentena, y un `indice.csv` con el grupo, la mesa, el estado, el motivo y los avisos de
+cada una. El nombre de cada archivo empieza por su grupo (`azar_`, `retirada_ilegible_`, `cuarentena_`…). Sirve para
+estudiar cómo salen las fotos reales y mejorar la ayuda para hacerlas. Quedan fuera las fotos denunciadas, las que la
+lectura automática marca como inapropiadas o como «no es un acta» y las retiradas por contenido inapropiado, por mostrar
+datos personales o por no ser un acta. El ZIP no lleva ningún dato de quien envió las fotos, pero las que están en
+cuarentena pueden mostrar nombres sin tapar: no deben publicarse ni subirse al repositorio. El ZIP lo arma el
+navegador del panel, foto a foto, para que el servidor no tenga que juntarlas en memoria.
+
 ## Mapa y resultados
 
 En Resultados hay un mapa de España por provincias y, dentro de cada provincia, uno por municipios, con dos modos:
