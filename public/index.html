@@ -66,7 +66,7 @@ nav.tabs::-webkit-scrollbar{display:none}
 .heroe h1{flex:1; margin-bottom:8px}
 .ilu{flex:none; width:84px; height:auto}
 /* En el móvil, el botón principal ocupa la línea entera y los secundarios comparten la siguiente */
-@media (max-width:520px){ #inicioBotones>*{flex:1 1 0; white-space:nowrap; text-align:center; justify-content:center; padding-left:10px; padding-right:10px} #inicioBotones>.primary{flex-basis:100%} }
+@media (max-width:520px){ #inicioBotones>#bEnviar{white-space:normal; flex-basis:100%} #inicioBotones>*{flex:1 1 0; white-space:nowrap; text-align:center; justify-content:center; padding-left:10px; padding-right:10px} #inicioBotones>.primary{flex-basis:100%} }
 @media (min-width:700px){ .ilu{width:130px} }
 /* Barras de votos: cuánto saca cada candidatura, de un vistazo */
 .barv{height:6px; background:var(--line); border-radius:3px; margin-top:5px; overflow:hidden}
@@ -219,13 +219,14 @@ table.comp tr.difiere td{background:var(--warn-soft)}
   </header>
   <div class="navwrap"><nav class="tabs" aria-label="Secciones">
     <a href="#inicio" data-v="inicio">Inicio</a>
+    <a href="#discrepancias" data-v="discrepancias" id="tabDisc" class="hide">Discrepancias</a>
     <a href="#apuntarme" data-v="apuntarme" id="tabApuntar">Me apunto</a>
     <a href="#enviar" data-v="enviar">Enviar acta</a>
     <a href="#resultados" data-v="resultados">Resultados</a>
     <a href="#porque" data-v="porque">Por qué</a>
     <a href="#como" data-v="como">Cómo funciona</a>
   </nav><button class="menuBtn" id="menuBtn" aria-label="Todas las secciones" aria-expanded="false" aria-controls="menuLista"><span></span><span></span><span></span></button>
-  <div class="menuLista hide" id="menuLista"><a href="#inicio">Inicio</a><a href="#apuntarme" id="menuApuntar">Me apunto</a><a href="#enviar">Enviar acta</a><a href="#resultados">Resultados</a><a href="#porque">Por qué</a><a href="#como">Cómo funciona</a><a href="#privacidad">Privacidad</a></div></div>
+  <div class="menuLista hide" id="menuLista"><a href="#inicio">Inicio</a><a href="#discrepancias" id="menuDisc" class="hide">Discrepancias</a><a href="#apuntarme" id="menuApuntar">Me apunto</a><a href="#enviar">Enviar acta</a><a href="#resultados">Resultados</a><a href="#porque">Por qué</a><a href="#como">Cómo funciona</a><a href="#privacidad">Privacidad</a></div></div>
   <div class="estado" id="estadoGlobal" role="status"><i></i><span></span></div>
 
   <!-- INICIO -->
@@ -238,6 +239,7 @@ table.comp tr.difiere td{background:var(--warn-soft)}
     <div class="row" id="inicioBotones" style="margin:14px 0 4px">
       <a class="btn primary" href="#apuntarme" id="bApuntar">Me apunto a un colegio</a>
       <a class="btn" href="#enviar" id="bEnviar">Practicar el envío ahora</a>
+      <a class="btn hide" href="#discrepancias" id="bDisc" style="font-size:18px; padding:15px 22px">Ver las discrepancias</a>
       <a class="btn" href="#resultados" id="bMapa">Ver el mapa</a>
       <button id="btnIcs">Añadir aviso al calendario</button>
       <button id="btnShareHome">Compartir</button>
@@ -416,6 +418,35 @@ table.comp tr.difiere td{background:var(--warn-soft)}
     <div class="meta" id="genTxt" style="margin-top:8px"></div>
   </section>
 
+  <!-- DISCREPANCIAS: actas verificadas frente al dato oficial de Interior -->
+  <section class="view" id="v-discrepancias">
+    <div id="discEsp">
+      <h1>Discrepancias</h1>
+      <p>Cada acta verificada se compara con el dato provisional del Ministerio del Interior. Interior ha dado de momento el resultado de cada <b>sección censal</b> (un barrio pequeño, con una, dos o tres mesas), así que se compara sección a sección: si están todas las actas de la sección, la comparación es exacta.</p>
+      <p class="meta" id="discFuente"></p>
+      <div class="tiles" id="discTiles"></div>
+      <div class="card" style="margin-bottom:14px">
+        <h2>Busca tu mesa</h2>
+        <div class="grid2" style="margin-top:8px">
+          <div><label for="dbProv">Provincia</label><select id="dbProv"><option value="">Elige…</option></select></div>
+          <div><label for="dbMuni">Municipio</label><input type="text" id="dbMuni" list="dbMuniLista" placeholder="Escribe su nombre" autocomplete="off" disabled><datalist id="dbMuniLista"></datalist></div>
+        </div>
+        <div style="margin-top:8px"><label for="dbMesa">Mesa</label><select id="dbMesa" disabled><option value="">Elige el municipio</option></select></div>
+      </div>
+      <div class="card" style="margin-bottom:14px"><h2>Por provincia</h2><div class="tablewrap"><table id="tDiscProv"></table></div></div>
+      <div class="card"><h2>Qué significa cada resultado</h2><div class="meta" id="discLeyenda"></div></div>
+    </div>
+    <div id="discProv" class="hide">
+      <a href="#discrepancias" class="meta">← Discrepancias en toda España</a>
+      <h1 id="discProvTit"></h1>
+      <p class="meta" id="discProvFuente"></p>
+      <div class="tiles" id="discProvTiles"></div>
+      <div class="row" id="discFiltros" style="margin:4px 0 10px; gap:6px"></div>
+      <div class="busca" style="margin:0 0 10px"><input type="text" id="discMuni" placeholder="Filtra por municipio…" autocomplete="off" spellcheck="false" aria-label="Filtrar por municipio"></div>
+      <div id="discLista"></div>
+    </div>
+  </section>
+
   <!-- PROVINCIA -->
   <section class="view" id="v-prov">
     <a href="#resultados" class="meta">← Resultados</a>
@@ -437,7 +468,7 @@ table.comp tr.difiere td{background:var(--warn-soft)}
       <div id="secciones"></div>
     </div>
     <div class="card hide" id="votosProvCard" style="margin-bottom:14px"><h2>Votos provisionales en la provincia</h2><div class="meta" id="votosProvNota" style="margin:6px 0"></div><div class="tablewrap"><table id="tVotosProv"></table></div></div>
-    <div class="card hide" id="ofiProvCard" style="margin-bottom:14px"><h2>Comparación con el dato oficial</h2><div id="ofiProv"></div></div>
+    <div class="card hide" id="ofiProvCard" style="margin-bottom:14px"><h2>Discrepancias con el dato oficial</h2><div id="ofiProv"></div></div>
     <div class="grid2" style="margin-bottom:12px" id="filtrosProv">
       <div class="hide"><select id="fMuni" tabindex="-1" aria-hidden="true"><option value="">Todos</option></select></div>
       <div><label for="fEst">Estado</label><select id="fEst"><option value="">Todos</option><option value="verificada">Verificadas</option><option value="validada">Validadas por revisión</option><option value="pendiente">Pendientes (1 envío)</option><option value="conflicto">En conflicto</option><option value="revision">En revisión</option></select></div>
@@ -573,12 +604,14 @@ const hhmm=d=>new Date(d).toLocaleTimeString("es-ES",{hour:"2-digit",minute:"2-d
 let VISTA=null, ARG=null;
 function route(){
   const h=location.hash.slice(1)||"inicio"; const [v,arg]=h.split("="); VISTA=v; ARG=arg;
-  const vista=["inicio","apuntarme","enviar","resultados","prov","mesa","porque","como","privacidad"].includes(v)?v:"inicio";
+  const vista=["inicio","discrepancias","apuntarme","enviar","resultados","prov","mesa","porque","como","privacidad"].includes(v)?v:"inicio";
   document.querySelectorAll(".view").forEach(s=>s.classList.toggle("on",s.id==="v-"+vista));
-  const tab=vista==="prov"||vista==="mesa"?"resultados":vista;
+  if(vista!=="mesa"&&vista!=="discrepancias") DESDE_DISC=null;
+  const tab=vista==="prov"?"resultados":vista==="mesa"?(DESDE_DISC!==null?"discrepancias":"resultados"):vista;
   document.querySelectorAll("nav.tabs a").forEach(a=>{ if(a.dataset.v===tab) a.setAttribute("aria-current","page"); else a.removeAttribute("aria-current"); });
   if(vista==="resultados") verResultados(); if(vista==="prov") verProvincia(arg); if(vista==="mesa") verMesa(arg);
   if(vista==="apuntarme") verApuntarme(arg);
+  if(vista==="discrepancias") verDiscrepancias(arg);
   if(vista==="apuntarme") renderTs(TS.cancelar);
   if(vista==="enviar"&&arg) ponerMesa(decodeURIComponent(arg));   // «Enviar otra foto de esta mesa» llega con la mesa puesta
   const act=document.querySelector('nav.tabs a[aria-current="page"]'); if(act) act.scrollIntoView({block:"nearest",inline:"nearest"});
@@ -588,7 +621,7 @@ window.addEventListener("hashchange",route);
 // Resultados, provincia y ficha de mesa se vuelven a pedir cada minuto mientras están a la vista
 // (y al volver a la pestaña). Los datos salen de la caché de Cloudflare, así que no cuesta nada.
 function refrescar(){ if(document.visibilityState!=="visible") return;
-  if(VISTA==="resultados") verResultados(); else if(VISTA==="prov") verProvincia(ARG,true); else if(VISTA==="mesa") verMesa(ARG,true); else if(VISTA==="apuntarme") verApuntarme(); }
+  if(VISTA==="resultados") verResultados(); else if(VISTA==="discrepancias") verDiscrepancias(ARG,true); else if(VISTA==="prov") verProvincia(ARG,true); else if(VISTA==="mesa") verMesa(ARG,true); else if(VISTA==="apuntarme") verApuntarme(); }
 setInterval(refrescar,60000);
 document.addEventListener("visibilitychange",refrescar);
 
@@ -611,13 +644,13 @@ const FASES={
   directo:{tit:"En directo: el recuento, comprobado mesa a mesa.",
     txt:"¿Tienes delante el acta de tu mesa? Súbela. ¿Quieres ver cómo va? Entra en el mapa y busca tu municipio: si tu barrio sale en gris, sus colegios aún esperan a alguien.",
     estado:"En directo · envíos abiertos hasta el lunes 30, 23:59", enviar:"Enviar el acta de mi mesa", grande:true, ver:["cifras","mapa","colegio"]},
-  resultados:{tit:"Así va la verificación del recuento, mesa a mesa.",
-    txt:"Busca tu municipio en el mapa: cada mesa verificada tiene su acta firmada a la vista. Donde ya hay dato oficial comparable, la web enseña si coincide.",
-    estado:"Envíos abiertos hasta el lunes 30 a las 23:59", enviar:"¿Aún tienes la foto de un acta? Súbela", mapaPrimero:true, ver:["cifras","mapa"]},
-  // fin: terminado el plazo para subir actas, solo se consultan los resultados
-  fin:{tit:"Así quedó la verificación del recuento, mesa a mesa.",
-    txt:"Busca tu municipio en el mapa: cada mesa verificada tiene su acta firmada a la vista. Donde ya hay dato oficial comparable, la web enseña si coincide.",
-    estado:"Envíos cerrados · el plazo terminó el lunes 30 a las 23:59", enviar:"", sinEnviar:true, mapaPrimero:true, ver:["cifras","mapa"]},
+  resultados:{tit:"Cada acta firmada, frente al dato de Interior.",
+    txt:"Con las actas que habéis fotografiado comprobamos el dato provisional del Ministerio del Interior, sección a sección. Donde no coincide, la foto del acta está aquí para que se revise en el escrutinio general, que empieza el viernes 4 de diciembre.",
+    estado:"Envíos abiertos hasta el miércoles 2, 23:59, solo para mesas que aún no tienen acta", enviar:"¿Tienes la foto de un acta que nos falta? Súbela", mapaPrimero:true, disc:true, ver:["cifras","mapa"]},
+  // fin: terminado el plazo para subir actas, solo se consultan las discrepancias y los resultados
+  fin:{tit:"Cada acta firmada, frente al dato de Interior.",
+    txt:"Con las actas que habéis fotografiado comprobamos el dato provisional del Ministerio del Interior, sección a sección. Donde no coincide, la foto del acta está aquí para que se revise en el escrutinio general, que empieza el viernes 4 de diciembre.",
+    estado:"Envíos cerrados · el plazo terminó el miércoles 2 a las 23:59", enviar:"", sinEnviar:true, mapaPrimero:true, disc:true, ver:["cifras","mapa"]},
 };
 function faseActual(){
   if(CFG.modo_pruebas){ const f=new URLSearchParams(location.search).get("fase"); if(FASES[f]) return f; if(!f) return "directo"; }
@@ -642,6 +675,10 @@ function pintarFase(clave){ const f=clave.replace("+",""), F={...FASES[f],...(cl
   be.classList.toggle("hide",!!F.sinEnviar);
   if(F.mapaPrimero) bm.after(be); else be.after(bm);          // el botón principal, siempre primero
   bm.textContent=F.mapaPrimero?"Ver el mapa y las mesas":"Ver el mapa";
+  // Después de la noche electoral, el botón principal es «Discrepancias»; el mapa de resultados pasa a segundo
+  const bd=$("bDisc"); bd.classList.toggle("hide",!F.disc); bd.classList.toggle("primary",!!F.disc);
+  if(F.disc){ bm.classList.remove("primary"); bm.textContent="Ver todos los resultados"; $("inicioBotones").prepend(bd); }
+  ["tabDisc","menuDisc"].forEach(id=>$(id).classList.toggle("hide",!verDisc())); menuNav();
   if(v("cifras")) cifrasInicio(); if(v("apuntados")) cifrasApuntados(); }
 // cifras de la portada en las fases con envíos: salen del mismo resumen que Resultados (caché de Cloudflare)
 async function cifrasInicio(){ try{ const r=await getJSON("/api/public/resumen.json",{fresh:true}); const n=r.nacional||{}; const verif=(n.verificada||0)+(n.validada||0);
@@ -652,7 +689,7 @@ setInterval(()=>{ if(VISTA!=="inicio"&&VISTA!==null&&VISTA!=="") return; const F
 
 function tick(){
   const ab=abierto(), f=faseActual(); $("practicaBanner").classList.toggle("hide",ab);
-  if(plazoTerminado()&&!$("practicaBanner").dataset.fin){ $("practicaBanner").dataset.fin="1"; $("practicaBanner").innerHTML="<b>Envíos cerrados.</b> El plazo para subir actas terminó el lunes 30 de noviembre a las 23:59 (hora peninsular). Puedes probar el formulario, pero ya no se envía nada."; }
+  if(plazoTerminado()&&!$("practicaBanner").dataset.fin){ $("practicaBanner").dataset.fin="1"; $("practicaBanner").innerHTML="<b>Envíos cerrados.</b> El plazo para subir actas terminó el miércoles 2 de diciembre a las 23:59 (hora peninsular). Puedes probar el formulario, pero ya no se envía nada."; }
   const clave=f+(FASES[f].apuntar&&portadaApuntar()&&apuntarseAbierto()?"+":"");
   if(clave!==fasePrev){ fasePrev=clave; pintarFase(clave); }
   const eg=$("estadoGlobal"); eg.classList.toggle("abierto",ab);
@@ -747,7 +784,10 @@ function mesaNueva(){ const p=$("sProv").value, mu=$("sMuni").value, d=$("nDist"
   const id=`${p}-${mu}-${d.padStart(2,"0")}-${sc.padStart(3,"0")}-${m}`; const ex=MESAS.mesas.find(x=>x[0]===id);
   return {id,censo:ex?ex[1]:null,local:ex?ex[2]||null:null,prov:p,municipio:MESAS.municipios[mu],nueva:!ex}; }
 function mesaSel(){ if(MODO_NUEVA) return mesaNueva(); const id=$("sMesa").value; if(!id||!MESAS) return null; const m=MESAS.mesas.find(x=>x[0]===id); return m?{id,censo:m[1],local:m[2]||null,prov:$("sProv").value,municipio:MESAS.municipios[partes(id)[1]]}:null; }
-function mesaInfo(){ const m=mesaSel(); $("mesaInfo").innerHTML=m?`${m.local?`<b style="color:var(--ink); font-size:16px">${m.local}</b><br>`:""}${natural(m.municipio)} · Mesa ${partes(m.id)[4]} · código <span class="mono">${m.id}</span>${m.censo?` · electores aprox. ${fmt(m.censo)}`:""}${m.nueva?" · <b>mesa nueva, se revisará a mano</b>":""}`:""; validar(); guardarBorrador(); }
+function mesaInfo(){ const m=mesaSel(); $("mesaInfo").innerHTML=m?`${m.local?`<b style="color:var(--ink); font-size:16px">${m.local}</b><br>`:""}${natural(m.municipio)} · Mesa ${partes(m.id)[4]} · código <span class="mono">${m.id}</span>${m.censo?` · electores aprox. ${fmt(m.censo)}`:""}${m.nueva?" · <b>mesa nueva, se revisará a mano</b>":""}`:""; validar(); guardarBorrador(); if(m&&CFG.solo_sin_acta&&!m.nueva) avisoYaHayActa(m); }
+// Desde el martes 1 de diciembre solo se reciben actas de mesas sin ninguna: se avisa al elegir la mesa, antes de hacer la foto
+async function avisoYaHayActa(m){ try{ const d=await getJSON(`/api/public/prov/${m.prov}.json`); if(mesaSel()?.id!==m.id) return;
+  if(d.mesas.some(x=>x.id===m.id&&x.fotos.some(f=>f.est!=="invalida"))) $("mesaInfo").insertAdjacentHTML("beforeend",`<div class="banner b-ok" style="margin-top:8px">De esta mesa ya tenemos el acta, ¡gracias! Ahora solo se reciben actas de mesas que aún no tienen ninguna. <a href="#mesa=${m.id}">Ver esta mesa</a></div>`); }catch(e){} }
 // Pone una mesa concreta en el formulario (desde la ficha de una mesa o al recuperar el borrador)
 async function ponerMesa(id){ const pt=partes(id); if(pt.length!==5) return false;
   if($("sMesa").value===id&&!MODO_NUEVA) return true;
@@ -925,7 +965,7 @@ async function pase(cual,espera=12000){ if(!CFG.turnstile_sitekey) return null; 
 
 // ---------- envío ----------
 let ENVIANDO=false;
-const ERRORES={cerrado:"Los envíos aún no están abiertos.",plazo_terminado:"El plazo para subir actas terminó el lunes 30 de noviembre a las 23:59 (hora peninsular).",verificacion:"No se ha podido completar la verificación antirrobots. Espera unos segundos y vuelve a pulsar Enviar (no hace falta recargar la página).",duplicada:"Esta foto ya se había enviado.",
+const ERRORES={cerrado:"Los envíos aún no están abiertos.",plazo_terminado:"El plazo para subir actas terminó el miércoles 2 de diciembre a las 23:59 (hora peninsular).",verificacion:"No se ha podido completar la verificación antirrobots. Espera unos segundos y vuelve a pulsar Enviar (no hace falta recargar la página).",duplicada:"Esta foto ya se había enviado.",
   demasiados_envios:"Demasiados envíos seguidos desde tu conexión. Espera unos minutos.",mesa_desconocida:"No reconocemos esa mesa. Revisa los datos de la cabecera del acta.",cifras_incompletas:"Faltan cifras.",tamano_foto:"La foto es demasiado grande o pequeña. Prueba a hacerla de nuevo.",no_cuadra:"Las cuentas no cuadran. Revisa las cifras. Si están bien copiadas, puede que haya un error en el propio acta: coméntaselo a la presidencia de la mesa.",formato_foto:"No se ha podido leer la foto. Hazla de nuevo."};
 $("btnEnviar").addEventListener("click",async()=>{
   const {listo,m,c}=comprobar(); if(!listo) return; ENVIANDO=true; validar(); $("resultado").innerHTML='<span class="spinner"></span> Preparando la foto…';
@@ -1185,46 +1225,13 @@ async function mapaEspana(r){ RESUMEN=r; const m=await getJSON("/data/mapa/espan
 let PROV_DATA=null;
 async function cargarProv(p,fresh){ const d=await getJSON(`/api/public/prov/${p}.json`,{fresh}); PROV_DATA=d; return d; }
 let MODO_PROV="cobertura", MODO_PANAL="zonas";
-// ---------- comparación con el dato oficial de Interior (public/oficial/PP.json, lo carga el panel)
-const cargarOficial=p=>getJSON(`/api/public/oficial/${p}.json`,{fresh:true}).catch(()=>null);
-// Clave de la sección censal de una mesa en el dato oficial: municipio-distrito-sección («079-01-001»)
-const claveSecc=id=>id.split("-").slice(1,4).join("-");
-// Número de mesas de cada sección en la lista oficial de una provincia (se calcula una vez por lista)
-const CUENTA_SECC=new WeakMap();
-function mesasPorSecc(ref){ let c=CUENTA_SECC.get(ref); if(!c){ c={}; for(const [x] of ref.mesas) c[claveSecc(x)]=(c[claveSecc(x)]||0)+1; CUENTA_SECC.set(ref,c); } return c; }
-// Dato oficial con el que se puede comparar una mesa: el suyo propio; si su sección censal solo tiene esa mesa,
-// el de la sección; y si su municipio solo tiene esa mesa, el del municipio cuando está escrutado al 100 %.
-function oficialMesa(ofi,id,ref){ if(!ofi) return null; if(ofi.mesas&&ofi.mesas[id]) return {o:ofi.mesas[id],nivel:"mesa"};
-  const os=(ofi.secciones||{})[claveSecc(id)];
-  if(os&&ref&&mesasPorSecc(ref)[claveSecc(id)]===1) return {o:os,nivel:"secc1"};
-  const k=id.split("-")[1], o=(ofi.municipios||{})[k]; if(!o||o.escrutado<100||!ref) return null;
-  const n=ref.mesas.filter(([x])=>x.split("-")[1]===k).length; return n===1?{o,nivel:"muni1"}:null; }
-// Suma las cifras de varias actas (para comparar un municipio entero)
-function sumarActas(lista){ const s={votantes:0,nulos:0,blanco:0,cand:{}}; for(const c of lista){ for(const k of ["votantes","nulos","blanco"]) s[k]+=c[k]||0; for(const [k,v] of Object.entries(c.cand||{})) s.cand[k]=(s.cand[k]||0)+(v||0); } return s; }
-// Filas de la comparación: votos del acta y oficiales, diferencia y, en las candidaturas, el porcentaje sobre votos válidos
-function comparar(a,o,cands){ const sig=Object.fromEntries(cands.map(k=>[k.codigo,k.siglas]));
-  const codigos=[...new Set([...cands.map(k=>k.codigo),...Object.keys(o.cand||{})])];
-  const validos=x=>codigos.reduce((t,c)=>t+((x.cand||{})[c]||0),0)+(x.blanco||0); const va=validos(a), vo=validos(o);
-  const filas=[["Votantes","votantes"],["Nulos","nulos"],["En blanco","blanco"]].map(([t,k])=>({t,a:a[k],o:o[k]}));
-  const cf=codigos.map(c=>({t:c.startsWith("?")?c.slice(1):(sig[c]||c),cand:true,a:(a.cand||{})[c]??(c.startsWith("?")?null:0),o:(o.cand||{})[c]??0}))
-    .map(f=>({...f,pa:va&&f.a!=null?f.a/va*100:null,po:vo?f.o/vo*100:null})).sort((x,y)=>(y.o||0)-(x.o||0));
-  const todas=[...filas,...cf].map(f=>({...f,d:f.a==null||f.o==null?null:f.o-f.a}));
-  const total=todas.reduce((t,f)=>t+Math.abs(f.d||0),0); const mayor=todas.filter(f=>f.d).sort((x,y)=>Math.abs(y.d)-Math.abs(x.d))[0]||null;
-  return {filas:todas,total,mayor}; }
+// Cifras con signo (+3, −2, ±0) y porcentajes con coma
 const conSigno=(n,dec)=>n==null?"":(n>0?"+":n<0?"−":"±")+Math.abs(n).toLocaleString("es-ES",dec!=null?{minimumFractionDigits:dec,maximumFractionDigits:dec}:{});
 const pc=v=>v==null?"":v.toLocaleString("es-ES",{minimumFractionDigits:1,maximumFractionDigits:1})+" %";
-const AVISO_OFI=`<p class="meta" style="margin-top:8px">Una diferencia no es una prueba: puede ser un error al copiar o leer el acta, una reclamación resuelta por la Junta Electoral o una corrección del escrutinio general. El voto desde el extranjero (CERA) no se suma a ninguna mesa.</p>`;
-function tablaComparacion(cmp){ return `<div class="tablewrap"><table class="comp"><tr><th></th><th>Acta</th><th>Oficial</th><th>Dif.</th></tr>`+
-  cmp.filas.map(f=>`<tr${f.d?' class="difiere"':""}><td>${f.cand?`<i class="cuad" style="background:${colorPartido(f.t)}"></i>`:""}${esc(f.t)}</td><td>${fmt(f.a)}${f.cand?`<div class="meta">${pc(f.pa)}</div>`:""}</td><td>${fmt(f.o)}${f.cand?`<div class="meta">${pc(f.po)}</div>`:""}</td>`+
-    `<td>${f.d==null?"—":f.d?conSigno(f.d):"="}${f.cand&&f.pa!=null&&f.po!=null&&Math.abs(f.po-f.pa)>=0.05?`<div class="meta">${conSigno(Math.round((f.po-f.pa)*10)/10,1)} p.</div>`:""}</td></tr>`).join("")+`</table></div>`; }
-function resumenComparacion(cmp){ return cmp.total?`<div class="banner b-warn" style="margin:8px 0">Hay diferencias: <b>${fmt(cmp.total)} voto${cmp.total===1?"":"s"}</b> en total, en ${cmp.filas.filter(f=>f.d).length} de las ${cmp.filas.length} cifras (resaltadas abajo).</div>`
-  :`<div class="banner b-ok" style="margin:8px 0">✓ Todas las cifras coinciden con el dato oficial.</div>`; }
-const fuenteOfi=(ofi,nivel)=>`${nivel==="muni1"?"Este municipio tiene una sola mesa, así que su resultado oficial es el de esta mesa. ":nivel==="secc1"?"Esta sección censal tiene una sola mesa, así que su resultado oficial es el de esta mesa. ":""}${ofi.tipo==="provisional"?"Dato provisional de la noche electoral":"Escrutinio definitivo"} · ${esc(ofi.fuente||"Ministerio del Interior")}${ofi.actualizado?` · ${new Date(ofi.actualizado).toLocaleString("es-ES",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit",timeZone:"Europe/Madrid"})}`:""}`;
 async function verProvincia(p,refresco){
   const filtroPrev=refresco?$("fMuni").value:"";
   $("provTit").textContent=natural(nombreProv(p)); if(!refresco) $("tMesas").innerHTML='<tr><td><span class="spinner"></span> Cargando…</td></tr>';
   try{ const [d,ref,mapa,zonas,r]=await Promise.all([cargarProv(p,true),getJSON(`/data/mesas/${p}.json`),getJSON(`/data/mapa/municipios/${p}.json`).catch(()=>null),getJSON(`/data/zonas/${p}.json`).catch(()=>null),getJSON("/api/public/resumen.json",{fresh:true}).catch(()=>({}))]);
-    const ofi=r.totales_visibles?await cargarOficial(p):null;
     const votosOk=!!r.totales_visibles; const cods=Object.fromEntries((d.candidaturas||[]).map(c=>[c.codigo,c.siglas]));
     // por municipio: total de mesas (lista oficial), verificadas y votos de las verificadas
     const M={}; for(const [id] of ref.mesas){ const k=id.split("-")[1]; (M[k]=M[k]||{total:0,ver:0,con:0,votos:{}}).total++; }
@@ -1250,26 +1257,10 @@ async function verProvincia(p,refresco){
       $("tVotosProv").innerHTML=`<tr><th>Candidatura</th><th>Votos</th><th>% s/ válidos</th></tr>`+partidos.map(([s,v])=>`<tr><td><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${colorPartido(s)};margin-right:6px"></i>${s}${barraVotos(v,partidos[0][1],s)}</td><td>${fmt(v)}</td><td>${tot?dec2(v/tot*100):"—"}</td></tr>`).join("")+`<tr><td>En blanco</td><td>${fmt(pr.votos._blanco)}</td><td></td></tr><tr><td>Nulos</td><td>${fmt(pr.votos._nulos)}</td><td></td></tr>`;
       $("votosProvCard").classList.remove("hide"); }
     else $("votosProvCard").classList.add("hide");
-    // comparación con el dato oficial: mesas verificadas con dato oficial y municipios enteros verificados
-    const cmpItems=[];
-    const haySecc=ofi&&Object.keys(ofi.secciones||{}).length>0;
-    if(ofi&&(Object.keys(ofi.mesas||{}).length||Object.keys(ofi.municipios||{}).length||haySecc)){ const cands=d.candidaturas||[]; const verif={}, verifS={}, totS={};
-      Object.assign(totS,mesasPorSecc(ref));
-      for(const m of d.mesas) if((m.estado==="verificada"||m.estado==="validada")&&m.cifras){ (verif[m.id.split("-")[1]]=verif[m.id.split("-")[1]]||[]).push(m); (verifS[claveSecc(m.id)]=verifS[claveSecc(m.id)]||[]).push(m);
-        const om=oficialMesa(ofi,m.id,ref); if(om) cmpItems.push({id:m.id,k:m.id.split("-")[1],cmp:comparar(m.cifras,om.o,cands)}); }
-      // Secciones con varias mesas, todas verificadas: se compara la suma de sus actas con el dato de la sección
-      if(haySecc) for(const [s,lista] of Object.entries(verifS)){ const o=ofi.secciones[s], tot=totS[s]||0;
-        if(o&&tot>1&&lista.length===tot&&!lista.some(m=>ofi.mesas&&ofi.mesas[m.id])) cmpItems.push({k:s.split("-")[0],secc:s,n:tot,cmp:comparar(sumarActas(lista.map(m=>m.cifras)),o,cands)}); }
-      // Municipios enteros verificados (solo si no hay dato por sección, que ya es más detallado)
-      if(!haySecc) for(const [k,lista] of Object.entries(verif)){ const o=(ofi.municipios||{})[k], tot=(M[k]||{}).total||0;
-        if(o&&o.escrutado>=100&&tot>1&&lista.length===tot&&!lista.some(m=>ofi.mesas&&ofi.mesas[m.id])) cmpItems.push({k,n:tot,cmp:comparar(sumarActas(lista.map(m=>m.cifras)),o,cands)}); } }
-    if(cmpItems.length){ const dif=cmpItems.filter(x=>x.cmp.total).sort((a,b)=>b.cmp.total-a.cmp.total);
-      $("ofiProv").innerHTML=`<p class="meta" style="margin:6px 0">${ofi.tipo==="provisional"?(haySecc?"Con los resultados provisionales, sumados por sección censal: se comparan las secciones con una sola mesa y las que tienen todas sus mesas verificadas.":"Con los resultados provisionales de la noche electoral, por municipio: se comparan los municipios con una sola mesa y los que tienen todas sus mesas verificadas."):"Con el escrutinio definitivo de cada mesa."} ${esc(ofi.fuente||"")}</p>
-        <div class="basicas"><div><b>${fmt(cmpItems.length)}</b><span>comparadas</span></div><div><b>${fmt(cmpItems.length-dif.length)}</b><span>coinciden</span></div><div><b>${fmt(dif.length)}</b><span>con diferencias</span></div></div>`+
-        (dif.length?`<p class="meta" style="margin:10px 0 4px">De mayor a menor diferencia (votos que cambian en total):</p><div class="tablewrap"><table>`+dif.slice(0,100).map(x=>{ const q=x.id?partes(x.id):null;
-          return `<tr class="link" ${x.id?`data-id="${x.id}"`:`data-muni="${x.k}"`}><td><b>${esc(natural(nombreMuni(x.k)))}</b><div class="meta" style="font-size:12.5px">${q?`Mesa ${q[4]} · Dto. ${Number(q[2])} · Secc. ${seccTxt(q[3])}`:x.secc?`Sección entera · Dto. ${Number(x.secc.split("-")[1])} · Secc. ${seccTxt(x.secc.split("-")[2])} · ${fmt(x.n)} mesas`:`Municipio entero · ${fmt(x.n)} mesas`}</div></td><td style="white-space:nowrap">${fmt(x.cmp.total)} voto${x.cmp.total===1?"":"s"} ›</td></tr>`; }).join("")+`</table></div>`+(dif.length>100?`<p class="meta">Se muestran 100 de ${fmt(dif.length)}.</p>`:""):"")+AVISO_OFI;
-      $("ofiProv").querySelectorAll("tr[data-id]").forEach(tr=>tr.onclick=()=>location.hash="mesa="+tr.dataset.id);
-      $("ofiProv").querySelectorAll("tr[data-muni]").forEach(tr=>tr.onclick=()=>{ $("fMuni").value=tr.dataset.muni; BUSC.fMuni.sync(); $("fMuni").onchange(); $("panalCard").scrollIntoView({behavior:"smooth"}); });
+    // Discrepancias de la provincia: solo la cuenta y un enlace a la pestaña «Discrepancias»
+    const dp=r.totales_visibles?await cargarDisc(p):null;
+    if(dp&&comparadas(dp.cuenta)){ const c=dp.cuenta;
+      $("ofiProv").innerHTML=`<p class="meta" style="margin:6px 0">${fmt(comparadas(c))} secciones comparadas con el dato de Interior.</p><div class="basicas">${["difiere","no_cuadra","completar","coincide"].map(k=>`<div><b>${DISC[k].ico} ${fmt(c[k])}</b><span>${DISC[k].tt}</span></div>`).join("")}</div><a class="btn primary" href="#discrepancias=${p}">Ver las discrepancias de la provincia</a>`;
       $("ofiProvCard").classList.remove("hide"); }
     else $("ofiProvCard").classList.add("hide");
     // lista de mesas: todos los municipios con mesas (aunque aún no tengan foto)
@@ -1331,17 +1322,105 @@ async function apuntadosMesa(p,pt,ref){ const caja=$("mesaApunta"); try{ if(!ref
   const n=(apu.colegios||{})[c[0]]||0, ab=apuntarseAbierto();
   caja.innerHTML=`<span class="${n?"ap1":"ap0"}" style="font-size:14px">${n?`👤 ${personas(n)} ${n===1?"se ha apuntado":"se han apuntado"} a fotografiar las actas de este colegio.`:ab?"Nadie se ha apuntado aún a fotografiar las actas de este colegio.":""}</span>${ab?` <a href="#apuntarme=${c[0]}">${n?"Apúntate tú también":"Apúntate"} →</a>`:""}`;
 }catch(e){ caja.innerHTML=""; } }
+// ---------- discrepancias: actas verificadas frente al dato oficial (lo calcula el servidor: /api/public/discrepancias*.json) ----------
+// Cuatro resultados por sección censal (o por mesa, cuando Interior dé el dato de cada mesa):
+const DISC={
+  difiere:{ico:"≠",t:"No coincide",tt:"No coinciden",cls:"b-bad",d:"Están todas las actas de la sección, verificadas, y alguna cifra no coincide con el dato de Interior."},
+  no_cuadra:{ico:"⚠",t:"No cuadra",tt:"No cuadran",cls:"b-bad",d:"Falta alguna acta de la sección, pero las que tenemos ya suman más que el dato de Interior para toda la sección: ninguna cifra de las mesas que faltan puede arreglarlo."},
+  completar:{ico:"◷",t:"Por completar",tt:"Por completar",cls:"b-info",d:"Falta alguna acta de la sección y, de momento, cuadra. Con la resta se sabe lo que deberían decir las mesas que faltan; se podrá comprobar cuando Interior publique el dato mesa a mesa."},
+  coincide:{ico:"✓",t:"Coincide",tt:"Coinciden",cls:"b-ok",d:"Están todas las actas de la sección, verificadas, y todas las cifras coinciden con el dato de Interior."}};
+const verDisc=()=>CFG.modo_pruebas||!CFG.totales_desde||Date.now()>=Date.parse(CFG.totales_desde);
+const cargarDisc=p=>getJSON(p?`/api/public/discrepancias/${p}.json`:"/api/public/discrepancias.json",{fresh:true}).catch(()=>null);
+const comparadas=c=>c?c.coincide+c.difiere+c.no_cuadra+c.completar:0;
+const fuenteDisc=d=>d&&d.fuente?`${d.tipo==="definitivo"?"Escrutinio definitivo":"Dato provisional"} · ${esc(d.fuente)}${d.actualizado?` · cargado el ${new Date(d.actualizado).toLocaleString("es-ES",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit",timeZone:"Europe/Madrid"})}`:""}`:"";
+function tilesDisc(c){ return [["difiere"],["no_cuadra"],["completar"],["coincide"]].map(([k])=>`<div class="tile"${k==="coincide"?' style="opacity:.75"':""}><div class="v">${DISC[k].ico} ${fmt(c[k]||0)}</div><div class="k">${DISC[k].tt}</div></div>`).join(""); }
+let DISC_FILTRO=new Set(["difiere","no_cuadra"]);
+// Si la ficha de una mesa se abre desde «Discrepancias», el enlace de volver y la pestaña marcada llevan allí
+let DESDE_DISC=null;
+async function verDiscrepancias(p,refresco){
+  const esp=!p; $("discEsp").classList.toggle("hide",!esp); $("discProv").classList.toggle("hide",esp);
+  if(esp){ const r=await cargarDisc(); const n=(r&&r.nacional)||{};
+    $("discTiles").innerHTML=tilesDisc(n);
+    $("discFuente").innerHTML=`${fmt(comparadas(n))} secciones comparadas, con actas verificadas o revisadas a mano. Irán saliendo más a medida que se terminen de verificar actas.`;
+    const filas=PROVS.map(x=>({p:x.prov,n:natural(x.nombre),c:(r&&r.provincias||{})[x.prov]})).filter(x=>comparadas(x.c)).sort((a,b)=>a.n.localeCompare(b.n,"es"));
+    $("tDiscProv").innerHTML=filas.length?`<tr><th>Provincia</th><th title="No coinciden">≠</th><th title="No cuadran">⚠</th><th title="Por completar">◷</th><th title="Coinciden">✓</th></tr>`+
+      filas.map(x=>`<tr class="link" data-p="${x.p}"><td><b>${esc(x.n)}</b></td><td>${fmt(x.c.difiere)}</td><td>${fmt(x.c.no_cuadra)}</td><td>${fmt(x.c.completar)}</td><td class="meta">${fmt(x.c.coincide)}</td></tr>`).join("")
+      :`<tr><td class="meta">Aún no hay secciones comparadas.</td></tr>`;
+    $("tDiscProv").querySelectorAll("tr.link").forEach(tr=>tr.onclick=()=>location.hash="discrepancias="+tr.dataset.p);
+    $("discLeyenda").innerHTML=Object.values(DISC).map(x=>`<p style="margin:6px 0"><b>${x.ico} ${x.t}.</b> ${x.d}</p>`).join("")+`<p style="margin:6px 0">Solo se comparan actas verificadas (dos personas con las mismas cifras) o revisadas a mano con la foto. Una mesa con una sola foto sin revisar aún no cuenta.</p>`;
+    if(!refresco) buscadorDisc(); return; }
+  $("discProvTit").textContent="Discrepancias · "+natural(nombreProv(p));
+  if(!refresco) $("discLista").innerHTML='<span class="spinner"></span> Cargando…';
+  const [d,ref]=await Promise.all([cargarDisc(p),getJSON(`/data/mesas/${p}.json`).catch(()=>null)]);
+  if(!d){ $("discLista").innerHTML='<p class="meta">No se ha podido cargar.</p>'; return; }
+  $("discProvFuente").innerHTML=fuenteDisc(d); $("discProvTiles").innerHTML=tilesDisc(d.cuenta);
+  const pintar=()=>{ $("discFiltros").innerHTML=Object.entries(DISC).map(([k,x])=>`<button class="small${DISC_FILTRO.has(k)?" primary":""}" data-f="${k}">${x.ico} ${x.t} (${fmt(d.cuenta[k]||0)})</button>`).join("");
+    $("discFiltros").querySelectorAll("button").forEach(b=>b.onclick=()=>{ const k=b.dataset.f; DISC_FILTRO.has(k)?DISC_FILTRO.delete(k):DISC_FILTRO.add(k); pintar(); });
+    const q=norm($("discMuni").value); const muniN=c=>natural((ref&&ref.municipios[c.muni])||c.municipio||c.muni);
+    const casos=d.casos.filter(c=>DISC_FILTRO.has(c.tipo)&&(!q||norm(muniN(c)).includes(q)));
+    if(!casos.length){ $("discLista").innerHTML=`<p class="meta">${d.casos.length?"No hay casos con estos filtros.":"Aún no hay secciones comparadas en esta provincia."}</p>`; return; }
+    // Agrupadas por municipio (los que más votos de diferencia acumulan, primero) y, en las ciudades, por distrito
+    const G=new Map(); for(const c of casos){ const k=c.muni; if(!G.has(k)) G.set(k,[]); G.get(k).push(c); }
+    const peso=l=>l.reduce((t,c)=>t+(c.tipo==="difiere"||c.tipo==="no_cuadra"?c.votos:0),0);
+    const grupos=[...G.entries()].sort((a,b)=>peso(b[1])-peso(a[1])||muniN(a[1][0]).localeCompare(muniN(b[1][0]),"es"));
+    $("discLista").innerHTML=grupos.map(([k,l])=>{ const dists=new Set(l.map(c=>c.secc.split("-")[1])); let ultimo=null;
+      return `<div class="card" style="margin-bottom:10px"><h3 style="margin:0 0 6px">${esc(muniN(l[0]))} <span class="meta" style="font-weight:400">· ${fmt(l.length)}</span></h3><table>`+
+        l.sort((a,b)=>a.secc.localeCompare(b.secc)).map(c=>{ const ds=c.secc.split("-")[1]; const cab=dists.size>1&&ds!==ultimo?`<tr><td colspan="2" class="meta" style="padding-top:8px"><b>Distrito ${Number(ds)}</b></td></tr>`:""; ultimo=ds;
+          const destino=(c.mesas.find(m=>m.acta)||c.mesas[0]).id;
+          const letras=c.mesas.map(m=>m.id.split("-")[4]+(m.acta?"":"*")).join(", ");
+          return cab+`<tr class="link" data-id="${destino}"><td>Secc. ${seccTxt(c.secc.split("-")[2])} · Mesa${c.mesas.length>1?"s":""} ${esc(letras)}</td><td style="white-space:nowrap; text-align:right"><b>${DISC[c.tipo].ico} ${c.tipo==="difiere"||c.tipo==="no_cuadra"?`${fmt(c.votos)} voto${c.votos===1?"":"s"}`:DISC[c.tipo].t}</b> ›</td></tr>`; }).join("")+`</table></div>`; }).join("")+
+      `<p class="meta">* Mesa sin acta verificada.</p>`;
+    $("discLista").querySelectorAll("tr.link").forEach(tr=>tr.onclick=()=>{ DESDE_DISC=p; location.hash="mesa="+tr.dataset.id; }); };
+  $("discMuni").oninput=pintar; if(!refresco) $("discMuni").value=""; pintar();
+}
+// «Busca tu mesa»: provincia, municipio y mesa con las listas estáticas (no consulta la base de datos)
+let BD_REF=null;
+function buscadorDisc(){ const sp=$("dbProv"); if(sp.options.length<=1) sp.innerHTML='<option value="">Elige…</option>'+[...PROVS].sort((a,b)=>natural(a.nombre).localeCompare(natural(b.nombre),"es")).map(x=>`<option value="${x.prov}">${esc(natural(x.nombre))}</option>`).join("");
+  sp.onchange=async()=>{ $("dbMuni").value=""; $("dbMesa").innerHTML='<option value="">Elige el municipio</option>'; $("dbMesa").disabled=true; if(!sp.value){ $("dbMuni").disabled=true; return; }
+    BD_REF=await getJSON(`/data/mesas/${sp.value}.json`); $("dbMuni").disabled=false;
+    $("dbMuniLista").innerHTML=Object.values(BD_REF.municipios).map(n=>`<option value="${esc(natural(n))}">`).join(""); $("dbMuni").focus(); };
+  $("dbMuni").oninput=()=>{ if(!BD_REF) return; const q=norm($("dbMuni").value); const k=Object.keys(BD_REF.municipios).find(c=>norm(natural(BD_REF.municipios[c]))===q); if(!k) return;
+    const ms=BD_REF.mesas.filter(([id])=>id.split("-")[1]===k);
+    $("dbMesa").innerHTML='<option value="">Elige tu mesa</option>'+ms.map(([id,,loc])=>{ const t=id.split("-"); return `<option value="${id}">Dto. ${Number(t[2])} · Secc. ${seccTxt(t[3])} · Mesa ${t[4]}${loc?" · "+esc(loc):""}</option>`; }).join("");
+    $("dbMesa").disabled=false; if(ms.length===1){ $("dbMesa").value=ms[0][0]; $("dbMesa").onchange(); } };
+  $("dbMesa").onchange=()=>{ if($("dbMesa").value){ DESDE_DISC=""; location.hash="mesa="+$("dbMesa").value; } }; }
+// Bloque de la ficha de una mesa: su sección comparada con el dato oficial
+function tablaDisc(caso,cands){ const sig=Object.fromEntries(cands.map(k=>[k.codigo,k.siglas])); const completa=caso.tipo==="difiere"||caso.tipo==="coincide";
+  const filas=[["Votantes","votantes"],["Nulos","nulos"],["En blanco","blanco"]].map(([t,k])=>({t,a:caso.acta[k],o:caso.oficial[k],r:caso.resta[k]}));
+  const cods=[...new Set([...cands.map(k=>k.codigo),...Object.keys(caso.oficial.cand||{})])];
+  const cf=cods.map(c=>({t:c.startsWith("?")?c.slice(1):(sig[c]||c),cand:true,a:(caso.acta.cand||{})[c]||0,o:(caso.oficial.cand||{})[c]||0,r:(caso.resta.cand||{})[c]||0})).sort((x,y)=>y.o-x.o);
+  const n=caso.mesas.filter(m=>m.acta).length;
+  const titA=caso.mesas.length===1?"Acta":n>1?`Actas (${n})`:"Acta";
+  return `<div class="tablewrap"><table class="comp"><tr><th></th><th>${titA}</th><th>Interior</th><th>${completa?"Dif.":"Resta"}</th></tr>`+[...filas,...cf].map(f=>{ const mal=completa?f.r!==0:f.r<0;
+    return `<tr${mal?' class="difiere"':""}><td>${f.cand?`<i class="cuad" style="background:${colorPartido(f.t)}"></i>`:""}${esc(f.t)}</td><td>${fmt(f.a)}</td><td>${fmt(f.o)}</td><td>${completa?(f.r?conSigno(f.r):"="):fmt(f.r)}</td></tr>`; }).join("")+`</table></div>`; }
+function bloqueDisc(caso,id,cands,d){ if(!caso) return ""; const x=DISC[caso.tipo]; const pt=caso.secc.split("-");
+  const otras=caso.mesas.filter(m=>!m.acta); const letra=m=>"mesa "+m.id.split("-")[4];
+  const lista=caso.mesas.map(m=>`<b>Mesa ${m.id.split("-")[4]}</b>${m.id===id?" (esta)":""}: ${m.acta?"acta verificada":m.estado?"acta sin verificar":"sin acta"}`).join(" · ");
+  const unaMesa=caso.mesas.length===1;
+  const frase={
+    difiere:`<b>≠ No coincide con el dato de Interior: ${fmt(caso.votos)} voto${caso.votos===1?"":"s"} de diferencia.</b> ${unaMesa?"":`Se compara la suma de las ${caso.mesas.length} mesas de la sección, todas con acta verificada. `}La foto del acta está aquí para comprobarlo. El escrutinio general empieza el viernes 4 de diciembre: es el momento de revisarlo.`,
+    no_cuadra:`<b>⚠ No cuadra con el dato de Interior.</b> Las actas verificadas de esta sección ya suman ${fmt(caso.votos)} voto${caso.votos===1?"":"s"} más de lo que Interior da para toda la sección (casillas resaltadas). Falta el acta de la ${otras.map(letra).join(" y la ")}, pero ninguna cifra suya puede arreglarlo: la diferencia está seguro en alguna mesa de la sección. La foto del acta está aquí para comprobarlo; el escrutinio general empieza el viernes 4 de diciembre.`,
+    completar:`<b>◷ Por completar.</b> Falta el acta verificada de la ${otras.map(letra).join(" y la ")}. Restando al dato de Interior para la sección lo que dicen las actas que tenemos, ${otras.length>1?"esas mesas deberían sumar":"su acta debería decir"} lo que pone en la columna «Resta». Se podrá comprobar cuando Interior publique el dato mesa a mesa (en los próximos días o semanas).`,
+    coincide:`<b>✓ Coincide con el dato de Interior.</b> ${unaMesa?"":`Se compara la suma de las ${caso.mesas.length} mesas de la sección, todas con acta verificada.`}`}[caso.tipo];
+  const subir=caso.tipo==="completar"&&abierto()?otras.filter(m=>!m.estado).map(m=>`<a class="btn small" href="#enviar=${encodeURIComponent(m.id)}">¿Tienes la foto del acta de la ${letra(m)}? Súbela</a>`).join(" "):"";
+  return `<div class="card" style="margin-bottom:14px"><h2>${caso.nivel==="mesa"?"Comparación con el dato oficial":"Comparación con el dato oficial de la sección"}</h2>
+    <div class="banner ${x.cls}" style="margin:8px 0">${frase}</div>
+    ${unaMesa?(caso.nivel==="seccion"?`<p class="meta" style="margin:4px 0">Esta sección censal tiene una sola mesa, así que su dato oficial es el de esta mesa.</p>`:""):`<p class="meta" style="margin:4px 0">Sección ${seccTxt(pt[2])} (distrito ${Number(pt[1])}): ${lista}.</p>`}
+    ${tablaDisc(caso,cands)}${subir?`<div class="row" style="margin-top:10px">${subir}</div>`:""}
+    <p class="meta" style="margin-top:8px">${fuenteDisc(d)}. El voto desde el extranjero (CERA) no se suma a ninguna mesa.${caso.tipo==="completar"?" Si la resta sale imposible (menos de cero), pasa a «No cuadra».":""}</p></div>`; }
+async function discDeMesa(p,id){ const d=await cargarDisc(p); if(!d) return {d:null,caso:null}; return {d,caso:d.casos.find(c=>c.mesas.some(m=>m.id===id))||null}; }
 async function verMesa(id,refresco){
-  const p=(id||"").slice(0,2), pt=(id||"").split("-"); $("mesaBack").href="#prov="+p;
+  const p=(id||"").slice(0,2), pt=(id||"").split("-"); const deDisc=DESDE_DISC!==null;
+  $("mesaBack").href=deDisc?"#discrepancias"+(DESDE_DISC?"="+DESDE_DISC:""):"#prov="+p; $("mesaBack").textContent=deDisc?"← Discrepancias":"← Resultados";
   if(!refresco){ $("mesaTit").textContent="Mesa "+(pt[4]||id); $("mesaSub").textContent=""; $("mesaCuerpo").innerHTML='<span class="spinner"></span> Cargando…'; }
-  try{ const [d,ms,ofi]=await Promise.all([cargarProv(p,true),getJSON(`/data/mesas/${p}.json`).catch(()=>null),cargarOficial(p)]); const m=d.mesas.find(x=>x.id===id);
+  try{ const [d,ms,dc]=await Promise.all([cargarProv(p,true),getJSON(`/data/mesas/${p}.json`).catch(()=>null),discDeMesa(p,id)]); const m=d.mesas.find(x=>x.id===id);
     const ref=ms&&ms.mesas.find(x=>x[0]===id); const muni=natural(ms?ms.municipios[pt[1]]:pt[1]);
     // Título como lo pone el acta: municipio y letra de la mesa. El código completo, debajo.
     $("mesaTit").textContent=`${muni} · Mesa ${pt[4]}`;
     $("mesaSub").innerHTML=`${ref&&ref[2]?`<b>${esc(ref[2])}</b> · `:""}Distrito ${Number(pt[2])} · Sección ${seccTxt(pt[3])} · ${esc(natural(nombreProv(p)))}<br><span class="mono">${esc(id)}</span>`;
     apuntadosMesa(p,pt,ref);
     const otra=abierto()?`<a class="btn primary" href="#enviar=${encodeURIComponent(id)}">${m?"Enviar otra foto de esta mesa":"¿Estás allí? Envía la tuya"}</a>`:"";
-    if(!m){ $("mesaCuerpo").innerHTML=`<div class="card"><p>Aún no hay fotos de esta mesa.</p>${otra}</div>`; return; }
+    if(!m){ $("mesaCuerpo").innerHTML=`<div class="card" style="margin-bottom:14px"><p>Aún no hay fotos de esta mesa.</p>${otra}</div>`+bloqueDisc(dc.caso,id,d.candidaturas||[],dc.d); return; }
     const cands=d.candidaturas||[]; const BAS=[["electores","Electores"],["votantes","Votantes"],["nulos","Nulos"],["blanco","En blanco"]];
     const oculto=d.totales_visibles===false;
     const fuentes=m.indep>=2?` · ${m.indep} personas distintas con las mismas cifras`:"";
@@ -1351,10 +1430,9 @@ async function verMesa(id,refresco){
       h+=`<div class="card" style="margin-bottom:14px"><h2>Cifras${m.estado==="conflicto"?" de la versión mayoritaria":""}</h2>
         <div class="basicas">${BAS.map(([k,t])=>`<div><b>${fmt(c[k])}</b><span>${t}</span></div>`).join("")}</div>
         <table><tr><th>Candidatura</th><th>Votos</th></tr>${lista.map(([k,v])=>`<tr><td><i class="cuad" style="background:${colorPartido(k.siglas)}"></i>${esc(k.siglas)}</td><td>${fmt(v)}</td></tr>`).join("")}</table></div>`; }
-    // Comparación con el dato oficial, si ya lo hay para esta mesa
-    const om=!oculto&&m.cifras?oficialMesa(ofi,id,ms):null;
-    if(om){ const cmp=comparar(m.cifras,om.o,cands);
-      h+=`<div class="card" style="margin-bottom:14px"><h2>Comparación con el dato oficial</h2><p class="meta" style="margin:4px 0">${fuenteOfi(ofi,om.nivel)}${m.estado==="verificada"||m.estado==="validada"?"":". <b>El acta de esta mesa aún no está verificada.</b>"}</p>${resumenComparacion(cmp)}${tablaComparacion(cmp)}${AVISO_OFI}</div>`; }
+    // Comparación con el dato oficial de su sección (o de la mesa), calculada en el servidor solo con actas verificadas
+    if(!oculto&&dc.caso) h=bloqueDisc(dc.caso,id,cands,dc.d)+h;
+    else if(!oculto&&dc.d&&dc.d.fuente&&!(m.estado==="verificada"||m.estado==="validada")) h+=`<p class="meta" style="margin:0 0 14px">La comparación con el dato oficial aparecerá cuando el acta de esta mesa esté verificada (dos personas con las mismas cifras) o revisada a mano.</p>`;
     // En cada foto, solo lo que difiere de las cifras de arriba
     const difs=fc=>{ if(!fc) return ""; if(!m.cifras) return cands.map(k=>`${esc(k.siglas)} ${fmt(fc.cand[k.codigo])}`).join(" · ");
       const d2=[...BAS.filter(([k])=>fc[k]!==m.cifras[k]).map(([k,t])=>`${t} ${fmt(fc[k])}`),...cands.filter(k=>fc.cand[k.codigo]!==m.cifras.cand[k.codigo]).map(k=>`${esc(k.siglas)} ${fmt(fc.cand[k.codigo])}`)];

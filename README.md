@@ -352,8 +352,6 @@ La web compara las cifras de las actas con las que publica el Ministerio del Int
 (mesas comparadas, de mayor a menor diferencia, sin valorar a quién afecta). Solo se muestra cuando ya se
 publican las cifras (a partir de las 21:00 del día de la votación).
 
-- **Noche electoral.** Interior da resultados provisionales por municipio, no por mesa. Se comparan los
-  municipios con una sola mesa y los que tienen todas sus mesas verificadas, si su escrutinio está al 100 %.
 - **Por sección censal.** Mientras no haya ficheros públicos por mesa, se pueden cargar los resultados
   provisionales por mesa sumados por sección censal. Se comparan mesa a mesa las secciones con una sola mesa
   (unas 15.000 de las 36.761) y se compara la suma de las secciones que tienen todas sus mesas verificadas.
@@ -370,6 +368,24 @@ publican las cifras (a partir de las 21:00 del día de la votación).
   y se cargan los archivos de la carpeta `oficial/` desde el panel, con «Cargar dato oficial…».
 - **Voto CERA.** El voto desde el extranjero no se suma a ninguna mesa (en los ficheros es el municipio 999),
   así que no explica diferencias en una mesa.
+
+### Pestaña «Discrepancias»
+
+El servidor compara las actas verificadas (dos fuentes) o validadas a mano con el dato oficial, sección a sección (o mesa
+a mesa cuando haya dato por mesa), y publica el resultado en `/api/public/discrepancias.json` (cuenta de España y de
+cada provincia) y `/api/public/discrepancias/PP.json` (cada caso, con las cifras de las actas, las oficiales y la resta).
+Se recalcula al cargar un dato oficial y cada vez que cambia el estado de alguna mesa de la provincia. Hay cuatro
+resultados (función `clasificar` de `src/worker.js`):
+
+- **No coincide**: están todas las actas de la sección y alguna cifra es distinta.
+- **No cuadra**: faltan actas, pero las que hay ya superan al dato oficial en alguna cifra.
+- **Por completar**: faltan actas y la resta es posible; la resta es lo que deberían sumar las mesas que faltan.
+- **Coincide**: están todas las actas y todas las cifras son iguales.
+
+Los «votos de diferencia» cuentan nulos, blanco y candidaturas: un voto que pasa de una candidatura a otra cuenta uno.
+En el panel, la cola «Pendientes» se ordena por lo que aporta revisar cada mesa frente al dato oficial (primero las que
+completarían su sección y no coincidirían) y muestra lo que debería decir el acta según el dato oficial, cuando se puede
+saber. Validar sigue siendo comprobar la foto.
 
 El dato oficial se guarda por provincia en R2 (`public/oficial/PP.json`) y se sirve en `/api/public/oficial/PP.json`.
 El formato está descrito en `src/worker.js` (función `limpiarOficial`). En la versión de pruebas, el botón

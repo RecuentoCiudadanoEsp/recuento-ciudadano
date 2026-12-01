@@ -41,7 +41,7 @@ export default {
       if (url.pathname === "/api/cancelar" && req.method === "POST") return await cancelarApuntado(req, env);
       let m;
       if ((m = url.pathname.match(/^\/api\/(foto|mini)\/([a-f0-9]{64})\.jpg$/))) return await servirFoto(req, env, ctx, m[1], m[2]);
-      if ((m = url.pathname.match(/^\/api\/public\/(resumen|decisiones|apuntados|apuntados\/\d{2}|prov\/\d{2}|oficial\/\d{2})\.json$/))) return await servirPublico(req, env, ctx, m[1]);
+      if ((m = url.pathname.match(/^\/api\/public\/(resumen|decisiones|apuntados|apuntados\/\d{2}|prov\/\d{2}|oficial\/\d{2}|discrepancias|discrepancias\/\d{2})\.json$/))) return await servirPublico(req, env, ctx, m[1]);
       return json({ error: "no_encontrado" }, 404);
     } catch (e) {
       console.error(e && e.stack || e);
@@ -69,9 +69,13 @@ function config(env) {
   return { nombre: env.NOMBRE || "Recuento Ciudadano", abre: env.ABRE, cierra: env.CIERRA || "", totales_desde: env.TOTALES_DESDE || env.ABRE,
     turnstile_sitekey: env.TURNSTILE_SITEKEY || "", zonas_difuminado: zonas, modo_pruebas: env.MODO_PRUEBAS === "1", lectura_ia: iaActiva(env), galeria: env.GALERIA === "1",
     apuntarse_hasta: env.APUNTARSE_HASTA || env.ABRE, ver_apuntados_hasta: env.VER_APUNTADOS_HASTA || "", minutos_entre_apuntados: Number(env.MINUTOS_ENTRE_APUNTADOS || 15),
-    minutos_entre_denuncias: Number(env.DENUNCIAS_MINUTOS || 10), denuncias_por_conexion: Number(env.DENUNCIAS_POR_CONEXION || 3) };
+    minutos_entre_denuncias: Number(env.DENUNCIAS_MINUTOS || 10), denuncias_por_conexion: Number(env.DENUNCIAS_POR_CONEXION || 3), solo_sin_acta: soloMesasSinActa(env) };
 }
 // Los envíos se aceptan desde ABRE (cierre de los colegios) hasta CIERRA (fin del plazo para subir actas).
+// Desde SOLO_MESAS_SIN_ACTA_DESDE solo se aceptan actas de mesas sin ninguna. En la versión de pruebas no se aplica (las
+// pruebas envían varias fotos de la misma mesa), salvo que se active con SOLO_MESAS_SIN_ACTA_PRUEBAS = "1".
+const soloMesasSinActa = (env) => !!env.SOLO_MESAS_SIN_ACTA_DESDE && ahora() >= Date.parse(env.SOLO_MESAS_SIN_ACTA_DESDE)
+  && (env.MODO_PRUEBAS !== "1" || env.SOLO_MESAS_SIN_ACTA_PRUEBAS === "1");
 const plazoTerminado = (env) => env.MODO_PRUEBAS !== "1" && !!env.CIERRA && ahora() >= Date.parse(env.CIERRA);
 const abierto = (env) => (env.MODO_PRUEBAS === "1" || ahora() >= Date.parse(env.ABRE)) && !plazoTerminado(env);
 // Las cifras de votos y las fotos de las actas no se publican hasta que cierran todos los colegios (también en
@@ -135,7 +139,7 @@ function mismoTexto(a, b) {
 
 // ---------------------------------------------------------------- envío
 async function recibirEnvio(req, env) {
-  if (plazoTerminado(env)) return json({ error: "plazo_terminado", mensaje: "El plazo para subir actas terminó el lunes 30 de noviembre a las 23:59 (hora peninsular)." }, 403);
+  if (plazoTerminado(env)) return json({ error: "plazo_terminado", mensaje: "El plazo para subir actas terminó el miércoles 2 de diciembre a las 23:59 (hora peninsular)." }, 403);
   if (!abierto(env)) return json({ error: "cerrado", mensaje: "Los envíos se abren al cerrar los colegios." }, 403);
   const ip = ipVisitante(req, env);
   let form; try { form = await req.formData(); } catch { return json({ error: "formato" }, 400); }
@@ -154,9 +158,13 @@ async function recibirEnvio(req, env) {
   const yaEstaba = await env.DB.prepare("SELECT mesa_id FROM envios WHERE hash = ?").bind(hash).first();
   if (yaEstaba) return json({ ok: true, ya_enviada: true, hash, mesa_id: yaEstaba.mesa_id, avisos: [], foto_en_revision: false });
 
+  const mesaId = String(d.mesa_id || "").toUpperCase();
+  // Pasado el plazo general, solo se reciben actas de mesas de las que aún no hay ninguna (sin contar las retiradas)
+  if (soloMesasSinActa(env) && await env.DB.prepare("SELECT 1 AS x FROM envios WHERE mesa_id = ? AND estado <> 'invalida' LIMIT 1").bind(mesaId).first())
+    return json({ error: "ya_hay_acta", mensaje: "De esta mesa ya tenemos el acta. Desde el martes 1 de diciembre solo se reciben actas de mesas que aún no tienen ninguna. ¡Gracias!" }, 409);
+
   if (!(await turnstileOK(env, form.get("turnstile"), ip))) return json({ error: "verificacion", mensaje: "No se ha podido completar la verificación antirrobots. Vuelve a pulsar Enviar." }, 403);
 
-  const mesaId = String(d.mesa_id || "").toUpperCase();
   let mesa = await env.DB.prepare("SELECT id, prov, censo, lat, lon, nueva FROM mesas WHERE id = ?").bind(mesaId).first();
   let mesaNueva = null;
   if (!mesa) {
@@ -504,7 +512,9 @@ async function servirPublico(req, env, ctx, nombre) {
     const o = await env.FOTOS.get(`public/${nombre}.json`);
     if (!o) return json(nombre === "resumen" ? { generado: null, provincias: [], nacional: null } : nombre === "decisiones" ? { decisiones: [] }
       : nombre === "apuntados" ? { generado: null, personas: 0, colegios: 0, provincias: {} } : nombre.startsWith("apuntados/") ? { prov: nombre.slice(10), colegios: {} }
-      : nombre.startsWith("oficial/") ? { prov: nombre.slice(8), municipios: {}, secciones: {}, mesas: {} } : { mesas: [] }, 200);
+      : nombre.startsWith("oficial/") ? { prov: nombre.slice(8), municipios: {}, secciones: {}, mesas: {} }
+      : nombre === "discrepancias" ? { generado: null, nacional: CUENTA_VACIA(), provincias: {} }
+      : nombre.startsWith("discrepancias/") ? { prov: nombre.slice(14), cuenta: CUENTA_VACIA(), casos: [] } : { mesas: [] }, 200);
     return new Response(o.body, { headers: JSONH });
   });
 }
@@ -632,6 +642,8 @@ export async function recalcular(env) {
   const cambioHora = !!resumen && (resumen.customMetadata?.totales === "1") !== visible;
   if (cambioHora) for (const r of (await env.DB.prepare("SELECT DISTINCT prov FROM consenso").all()).results) provs.add(r.prov);
   for (const prov of provs) await publicarProvincia(env, prov);
+  for (const prov of provs) await publicarDiscrepanciasProvincia(env, prov);
+  if (provs.size) await publicarDiscrepancias(env);
   if (provs.size || !resumen) { await publicarResumen(env); await publicarDecisiones(env); }
   else await refrescarHoraResumen(env);
   return { mesas: pend.length, provincias: [...provs], ms: ahora() - t0 };
@@ -914,8 +926,11 @@ async function admin(req, env, url) {
     const prov = url.searchParams.get("prov"); const lim = Math.min(100, Number(url.searchParams.get("limit")) || 30);
     let sql = `SELECT c.*, m.muni, m.municipio, m.censo, m.local, m.nueva FROM consenso c JOIN mesas m ON m.id = c.mesa_id WHERE c.estado IN (${estados.map(() => "?").join(",")})`;
     const args = [...estados]; if (prov) { sql += " AND c.prov = ?"; args.push(prov); }
-    sql += " ORDER BY c.actualizado DESC LIMIT ?"; args.push(lim);
-    const mesas = (await env.DB.prepare(sql).bind(...args).all()).results;
+    // Pendientes (una sola fuente): se ordenan por lo que aporta revisarlas frente al dato oficial (ver prioridadPendientes)
+    const porPrioridad = estados.length === 1 && estados[0] === "pendiente";
+    sql += " ORDER BY c.actualizado DESC LIMIT ?"; args.push(porPrioridad ? 3000 : lim);
+    let mesas = (await env.DB.prepare(sql).bind(...args).all()).results;
+    if (porPrioridad) mesas = (await prioridadPendientes(env, mesas)).slice(0, lim);
     return json({ mesas: await conEnvios(env, mesas) });
   }
   if (p === "mesa" && req.method === "GET") {
@@ -1029,6 +1044,7 @@ async function admin(req, env, url) {
     const limpio = limpiarOficial(String(b.prov), b.datos);
     if (limpio.error) return json(limpio, 400);
     await env.FOTOS.put(`public/oficial/${b.prov}.json`, JSON.stringify(limpio), { httpMetadata: { contentType: "application/json" } });
+    await publicarDiscrepanciasProvincia(env, String(b.prov)); await publicarDiscrepancias(env);
     return json({ ok: true, municipios: Object.keys(limpio.municipios).length, secciones: Object.keys(limpio.secciones).length, mesas: Object.keys(limpio.mesas).length });
   }
   if (p === "oficial_demo" && req.method === "POST") {
@@ -1038,6 +1054,7 @@ async function admin(req, env, url) {
     if (!/^\d\d$/.test(String(b.prov || "")) || !["municipio", "seccion", "mesa"].includes(b.nivel)) return json({ error: "parametros" }, 400);
     const datos = await oficialDemo(env, String(b.prov), b.nivel);
     await env.FOTOS.put(`public/oficial/${b.prov}.json`, JSON.stringify(datos), { httpMetadata: { contentType: "application/json" } });
+    await publicarDiscrepanciasProvincia(env, String(b.prov)); await publicarDiscrepancias(env);
     return json({ ok: true, municipios: Object.keys(datos.municipios).length, secciones: Object.keys(datos.secciones || {}).length, mesas: Object.keys(datos.mesas).length });
   }
   if (p === "vaciar_pruebas" && req.method === "POST") {
@@ -1053,7 +1070,7 @@ async function admin(req, env, url) {
       do { const l = await env.FOTOS.list({ prefix, cursor, limit: 1000 }); const keys = l.objects.map(o => o.key);
            if (keys.length) { await env.FOTOS.delete(keys); borrados += keys.length; } cursor = l.truncated ? l.cursor : undefined; } while (cursor);
     }
-    await publicarResumen(env); await publicarDecisiones(env); await publicarApuntados(env);
+    await publicarResumen(env); await publicarDecisiones(env); await publicarApuntados(env); await publicarDiscrepancias(env);
     return json({ ok: true, objetos_borrados: borrados });
   }
   if (p === "estadisticas" && req.method === "GET") {
@@ -1101,6 +1118,122 @@ function limpiarOficial(prov, d) {
   for (const [k, v] of Object.entries(d.mesas || {})) { if (!RE_MESA.test(k) || k.slice(0, 2) !== prov) return { error: "mesa", clave: k }; const c = cifrasOficiales(v); if (!c) return { error: "cifras", clave: k }; out.mesas[k] = c; }
   return out;
 }
+// ---------------------------------------------------------------- discrepancias: actas frente al dato oficial
+// Para cada sección censal (o mesa, si ya hay dato por mesa) con alguna acta verificada o validada, compara lo que dicen
+// las actas con el dato oficial. Cuatro resultados posibles:
+//   coincide    · están todas las actas de la sección (o la mesa) y todas las cifras son iguales
+//   difiere     · están todas las actas y alguna cifra es distinta
+//   no_cuadra   · faltan actas, pero las que hay ya superan al dato oficial en alguna cifra: es imposible que cuadre
+//   completar   · faltan actas y la resta es posible: se publica lo que deberían sumar las mesas que faltan
+// Solo cuentan las actas verificadas (dos fuentes) o validadas a mano; las demás mesas de la sección cuentan como «faltan».
+const CUENTA_VACIA = () => ({ coincide: 0, difiere: 0, no_cuadra: 0, completar: 0 });
+const ACTA_VERIFICADA = (estado) => estado === "verificada" || estado === "validada";
+function sumarCifras(lista) {
+  const s = { votantes: 0, nulos: 0, blanco: 0, cand: {} };
+  for (const c of lista) { for (const k of ["votantes", "nulos", "blanco"]) s[k] += c[k] || 0; for (const [k, v] of Object.entries(c.cand || {})) s.cand[k] = (s.cand[k] || 0) + (v || 0); }
+  return s;
+}
+// Resta campo a campo (oficial − actas). También sirve para ver la diferencia cuando están todas las actas.
+function restarCifras(o, a) {
+  const r = { votantes: o.votantes - a.votantes, nulos: o.nulos - a.nulos, blanco: o.blanco - a.blanco, cand: {} };
+  for (const k of new Set([...Object.keys(o.cand || {}), ...Object.keys(a.cand || {})])) r.cand[k] = ((o.cand || {})[k] || 0) - ((a.cand || {})[k] || 0);
+  return r;
+}
+// Votos de diferencia: se miran nulos, blanco y cada candidatura (no «votantes», que es su suma). Si un voto ha pasado de
+// una candidatura a otra, cuenta 1, no 2: se toma lo que sobra o lo que falta, lo que sea mayor.
+const valoresDe = (c) => [c.nulos, c.blanco, ...Object.values(c.cand)];
+const votosDeMas = (r) => valoresDe(r).filter(x => x > 0).reduce((t, x) => t + x, 0);
+const votosDeMenos = (r) => valoresDe(r).filter(x => x < 0).reduce((t, x) => t - x, 0);
+export function clasificar(mesasSeccion, actas, oficial) {
+  // mesasSeccion: códigos de todas las mesas de la sección · actas: { mesa: cifras } solo de las verificadas
+  const tenemos = mesasSeccion.filter(id => actas[id]);
+  if (!tenemos.length) return null;
+  const suma = sumarCifras(tenemos.map(id => actas[id]));
+  const resta = restarCifras(oficial, suma);
+  if (tenemos.length === mesasSeccion.length) {
+    const votos = Math.max(votosDeMas(resta), votosDeMenos(resta)) || Math.abs(resta.votantes);
+    return { tipo: votos ? "difiere" : "coincide", votos, acta: suma, resta };
+  }
+  const exceso = votosDeMenos(resta) || Math.max(0, -resta.votantes);
+  return { tipo: exceso ? "no_cuadra" : "completar", votos: exceso, acta: suma, resta };
+}
+async function publicarDiscrepanciasProvincia(env, prov) {
+  const o = await env.FOTOS.get(`public/oficial/${prov}.json`);
+  const ofi = o ? await o.json() : null;
+  const cuenta = CUENTA_VACIA(), casos = [];
+  if (ofi && totalesVisibles(env)) {
+    const [mesas, cons] = await env.DB.batch([
+      env.DB.prepare("SELECT id, municipio FROM mesas WHERE prov = ? AND COALESCE(de_usuario, 0) = 0 AND nueva = 0").bind(prov),
+      env.DB.prepare("SELECT mesa_id, estado, cifras FROM consenso WHERE prov = ?").bind(prov),
+    ]);
+    const actas = {}, estado = {};
+    for (const c of cons.results) { estado[c.mesa_id] = c.estado; if (ACTA_VERIFICADA(c.estado) && c.cifras) actas[c.mesa_id] = JSON.parse(c.cifras); }
+    const nombre = {}, porSecc = new Map();
+    for (const m of mesas.results) { nombre[m.id] = m.municipio; const k = m.id.split("-").slice(1, 4).join("-"); if (!porSecc.has(k)) porSecc.set(k, []); porSecc.get(k).push(m.id); }
+    const caso = (ids, nivel, secc, r) => {
+      cuenta[r.tipo]++;
+      casos.push({ tipo: r.tipo, nivel, secc, muni: secc.split("-")[0], municipio: nombre[ids[0]] || "", votos: r.votos,
+        mesas: ids.map(id => ({ id, acta: !!actas[id], estado: estado[id] || null })), acta: r.acta, oficial: r.oficial, resta: r.resta });
+    };
+    for (const [secc, ids] of porSecc) {
+      ids.sort();
+      // Con dato por mesa (escrutinio por mesa), cada mesa se compara con el suyo
+      const conMesa = ids.filter(id => (ofi.mesas || {})[id]);
+      if (conMesa.length) { for (const id of conMesa) { const r = clasificar([id], actas, ofi.mesas[id]); if (r) caso([id], "mesa", secc, { ...r, oficial: ofi.mesas[id] }); } continue; }
+      const os = (ofi.secciones || {})[secc];
+      if (!os) continue;
+      const r = clasificar(ids, actas, os); if (r) caso(ids, "seccion", secc, { ...r, oficial: os });
+    }
+  }
+  const orden = { difiere: 0, no_cuadra: 1, completar: 2, coincide: 3 };
+  casos.sort((a, b) => orden[a.tipo] - orden[b.tipo] || b.votos - a.votos || a.secc.localeCompare(b.secc));
+  await env.FOTOS.put(`public/discrepancias/${prov}.json`, JSON.stringify({ prov, generado: ahora(), tipo: ofi ? ofi.tipo : null, fuente: ofi ? ofi.fuente : null, actualizado: ofi ? ofi.actualizado : null, cuenta, casos }),
+    { httpMetadata: { contentType: "application/json" }, customMetadata: { cuenta: JSON.stringify(cuenta) } });
+}
+// Resumen de España: lee la cuenta de cada provincia de los metadatos de sus archivos (una sola consulta a R2)
+async function publicarDiscrepancias(env) {
+  const provincias = {}, nacional = CUENTA_VACIA(); let cursor;
+  do {
+    const l = await env.FOTOS.list({ prefix: "public/discrepancias/", cursor, include: ["customMetadata"] });
+    for (const ob of l.objects) {
+      const p = ob.key.slice(-7, -5); let c; try { c = JSON.parse(ob.customMetadata?.cuenta || "null"); } catch { c = null; }
+      if (!c) continue; provincias[p] = c; for (const k of Object.keys(nacional)) nacional[k] += c[k] || 0;
+    }
+    cursor = l.truncated ? l.cursor : undefined;
+  } while (cursor);
+  await env.FOTOS.put("public/discrepancias.json", JSON.stringify({ generado: ahora(), nacional, provincias }), { httpMetadata: { contentType: "application/json" } });
+}
+// Orden de la cola de pendientes del panel. Para cada mesa con una sola fuente se calcula qué pasaría si se validaran sus
+// cifras: primero las que dejarían su sección completa (sección de una mesa, o las demás mesas ya verificadas), y de esas,
+// las que no coincidirían con el dato oficial, de más a menos votos de diferencia; después las que harían «no cuadrar» la
+// sección; después las demás. También se calcula lo que debería decir el acta según el dato oficial («esperado»), cuando se
+// puede saber: es el dato de la sección menos las otras actas verificadas. Validar sigue siendo mirar la foto: el dato
+// oficial solo sirve para decidir por dónde empezar.
+async function prioridadPendientes(env, mesas) {
+  const provs = [...new Set(mesas.map(m => m.prov))], datos = {};
+  for (const prov of provs) {
+    const o = await env.FOTOS.get(`public/oficial/${prov}.json`); if (!o) continue;
+    const ofi = await o.json();
+    const [ms, cons] = await env.DB.batch([
+      env.DB.prepare("SELECT id FROM mesas WHERE prov = ? AND COALESCE(de_usuario, 0) = 0 AND nueva = 0").bind(prov),
+      env.DB.prepare("SELECT mesa_id, cifras FROM consenso WHERE prov = ? AND estado IN ('verificada','validada') AND cifras IS NOT NULL").bind(prov),
+    ]);
+    const porSecc = new Map(); for (const m of ms.results) { const k = m.id.split("-").slice(1, 4).join("-"); if (!porSecc.has(k)) porSecc.set(k, []); porSecc.get(k).push(m.id); }
+    datos[prov] = { ofi, porSecc, actas: Object.fromEntries(cons.results.map(c => [c.mesa_id, JSON.parse(c.cifras)])) };
+  }
+  for (const m of mesas) {
+    const D = datos[m.prov]; if (!D || !m.cifras) continue;
+    const secc = m.mesa_id.split("-").slice(1, 4).join("-");
+    const ofiMesa = (D.ofi.mesas || {})[m.mesa_id], os = ofiMesa || (D.ofi.secciones || {})[secc]; if (!os) continue;
+    const ids = ofiMesa ? [m.mesa_id] : (D.porSecc.get(secc) || [m.mesa_id]);
+    const r = clasificar(ids, { ...D.actas, [m.mesa_id]: JSON.parse(m.cifras) }, os); if (!r) continue;
+    const otras = ids.filter(x => x !== m.mesa_id), faltan = otras.filter(x => !D.actas[x]).length;
+    const esperado = faltan ? null : restarCifras(os, sumarCifras(otras.map(x => D.actas[x])));
+    m.prioridad = { tipo: r.tipo, votos: r.votos, mesas_seccion: ids.length, faltan, esperado, nivel: ofiMesa ? "mesa" : "seccion" };
+  }
+  const rango = (m) => !m.prioridad ? 5 : { difiere: 0, coincide: 1, no_cuadra: 2, completar: 3 }[m.prioridad.tipo];
+  return mesas.sort((a, b) => rango(a) - rango(b) || (b.prioridad?.votos || 0) - (a.prioridad?.votos || 0));
+}
 async function oficialDemo(env, prov, nivel) {
   // Copia las cifras de las mesas verificadas y cambia unas pocas (unos votos de una candidatura a otra, o votos de más),
   // para que en pruebas se vean tanto coincidencias como diferencias.
@@ -1128,14 +1261,19 @@ async function oficialDemo(env, prov, nivel) {
       if (lista.length === (total.get(k) || 0)) municipios[k] = s;
     }
   }
-  // Por sección: solo las secciones con todas sus mesas verificadas (como en un dato real, la suma de sus mesas)
+  // Por sección: la suma de sus actas (con las diferencias inventadas de arriba) y, si faltan mesas, votos inventados para ellas
   const secciones = {};
   if (nivel === "seccion") {
     const por = {}; for (const [id, o] of Object.entries(mesas)) { const k = id.split("-").slice(1, 4).join("-"); (por[k] = por[k] || []).push(o); }
     for (const [k, lista] of Object.entries(por)) {
-      if (lista.length !== (totalSecc.get(k) || 0)) continue;
-      const s = { votantes: 0, nulos: 0, blanco: 0, cand: {} };
-      for (const o of lista) { s.votantes += o.votantes || 0; s.nulos += o.nulos || 0; s.blanco += o.blanco || 0; for (const [c, v] of Object.entries(o.cand)) s.cand[c] = (s.cand[c] || 0) + (v || 0); }
+      const s = sumarCifras(lista);
+      // Secciones a las que les faltan actas: se suman unos votos inventados por cada mesa que falta y, de vez en cuando,
+      // se quitan votos a una candidatura para que se vea el caso «no cuadra»
+      const faltan = (totalSecc.get(k) || 0) - lista.length;
+      if (faltan > 0) {
+        for (let i = 0; i < faltan; i++) { for (const c of Object.keys(s.cand)) { const n = Math.floor(Math.random() * 60); s.cand[c] += n; s.votantes += n; } s.nulos += 2; s.blanco += 3; s.votantes += 5; }
+        if (Math.random() < 0.08) { const c = Object.keys(s.cand).sort((x, y) => s.cand[y] - s.cand[x])[0]; const n = Math.min(s.cand[c], 70 * faltan + 5 + Math.floor(Math.random() * 20)); s.cand[c] -= n; s.votantes -= n; }
+      }
       secciones[k] = s;
     }
   }
