@@ -120,7 +120,7 @@ export function buscarHoja(img) {
       }
       if (esBorde) borde.push([x, y]);
     }
-    manchas.push({ area, centro, borde });
+    manchas.push({ id, area, centro, borde });
   }
   const cand = manchas.filter(c => c.area > n * 0.04).sort((a, b) => (b.area + b.centro * 4) - (a.area + a.centro * 4));
   if (!cand.length) return { ok: false, motivo: "sin_hoja" };
@@ -128,6 +128,20 @@ export function buscarHoja(img) {
   const esquinas = ordenar(q), area = areaPoligono(esquinas) / n;
   const margen = Math.max(w, h) * 0.012;
   const tocaBorde = esquinas.filter(([x, y]) => x < margen || y < margen || x > w - 1 - margen || y > h - 1 - margen).length;
+  // Si la hoja se sale por algún lado, puede que solo se corte el margen en blanco del papel (lo normal al encuadrar
+  // el acta de cerca). Se mira si hay algo impreso o escrito en una franja junto a ese borde de la imagen: si no hay
+  // casi nada, el acta en sí está entera.
+  const franja = Math.max(3, Math.round(Math.max(w, h) * 0.03)), oscuro = u * 0.7;
+  const xs = esquinas.map(p => p[0]), ys = esquinas.map(p => p[1]);
+  const xa = Math.max(0, Math.round(Math.min(...xs))), xb = Math.min(w, Math.round(Math.max(...xs))), ya = Math.max(0, Math.round(Math.min(...ys))), yb = Math.min(h, Math.round(Math.max(...ys)));
+  // (solo cuentan los píxeles de la propia hoja, no el fondo que pueda quedar en esa franja)
+  const tinta = (x0, x1, y0, y1) => { let n = 0, t = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const p = y * w + x; if (etiqueta[p] !== cand[0].id) continue; n++; if (gris[p] < oscuro) t++; } return n > 20 ? t / n : 0; };
+  const cortes = [];
+  if (Math.min(...ys) < margen) cortes.push(tinta(xa, xb, 0, franja));
+  if (Math.max(...ys) > h - 1 - margen) cortes.push(tinta(xa, xb, h - franja, h));
+  if (Math.min(...xs) < margen) cortes.push(tinta(0, franja, ya, yb));
+  if (Math.max(...xs) > w - 1 - margen) cortes.push(tinta(w - franja, w, ya, yb));
+  const cortaActa = cortes.some(t => t > 0.015);
   // lados: ancho y alto medios, para saber si la hoja está vertical o apaisada
   const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const ancho = (d(esquinas[0], esquinas[1]) + d(esquinas[3], esquinas[2])) / 2, alto = (d(esquinas[0], esquinas[3]) + d(esquinas[1], esquinas[2])) / 2;
@@ -135,7 +149,7 @@ export function buscarHoja(img) {
   const angulos = esquinas.map((p, i) => { const a = esquinas[(i + 3) % 4], b = esquinas[(i + 1) % 4];
     const v1 = [a[0] - p[0], a[1] - p[1]], v2 = [b[0] - p[0], b[1] - p[1]];
     return Math.acos(Math.max(-1, Math.min(1, (v1[0] * v2[0] + v1[1] * v2[1]) / (Math.hypot(...v1) * Math.hypot(...v2) || 1)))) * 180 / Math.PI; });
-  return { ok: true, esquinas, area, tocaBorde, ancho, alto, angulos, relleno: cand[0].area / (areaPoligono(esquinas) || 1) };
+  return { ok: true, esquinas, area, tocaBorde, cortaActa, ancho, alto, angulos, relleno: cand[0].area / (areaPoligono(esquinas) || 1) };
 }
 
 // ---------------------------------------------------------------- 2. enderezar
@@ -365,10 +379,12 @@ export function evaluarHoja(peq) {
   const hoja = buscarHoja(peq);
   if (!hoja.ok) return r("buscar", { hoja });
   if (hoja.area < 0.25) return r("acercate", { hoja });
-  if (hoja.tocaBorde > 0) return r("alejate", { hoja });
+  // se sale de la imagen algo más que el margen en blanco del papel
+  if (hoja.tocaBorde > 0 && hoja.cortaActa) return r("alejate", { hoja });
   const prop = Math.max(hoja.alto, hoja.ancho) / Math.max(1, Math.min(hoja.alto, hoja.ancho));
   if (Math.max(...hoja.angulos.map(a => Math.abs(a - 90))) > 25) return r("frente", { hoja });
-  if (prop < 1.15 || prop > 1.75) return r("buscar", { hoja });
+  // proporción de un A4 con margen para la perspectiva y para el margen del papel que pueda quedar fuera
+  if (prop < 1.15 || prop > 1.8) return r(hoja.tocaBorde ? "alejate" : "buscar", { hoja });
   return r("hoja", { hoja });
 }
 // Segunda parte, más lenta: la rejilla, la nitidez y los reflejos, con el fotograma más grande

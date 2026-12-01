@@ -18,7 +18,9 @@ export const PROVINCIAS_PRESIDENCIA_ARRIBA = ["24"];
 
 const ANCHO_FOTO = 1600;            // ancho de la foto enderezada (el alto sale de la proporción del A4)
 const SEGUNDOS_PARA_FORZAR = 15;    // cuándo se ofrece «Hacer la foto igualmente»
-const MS_QUIETO = 700;              // tiempo con el acta reconocida y quieta antes de hacer la foto sola
+const MS_QUIETO = 500;              // tiempo con el acta reconocida y quieta antes de hacer la foto sola
+const TOLERANCIA = 0.07;            // cuánto puede haberse movido la hoja para dar por buena la última comprobación
+const MS_GRACIA = 400;              // un fallo suelto del seguimiento no quita el verde si dura menos que esto
 const VERDE = "46,160,90", AMARILLO = "232,182,60", ROJO = "163,64,46";
 
 export const disponible = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
@@ -35,7 +37,7 @@ export function abrir() {
       .asis{position:fixed;inset:0;z-index:9999;background:#000;display:flex;flex-direction:column;color:#fff;font-family:Inter,system-ui,sans-serif}
       .asis .asis-vista{position:relative;flex:1;overflow:hidden}
       .asis video,.asis canvas.asis-dib{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
-      .asis .asis-msg{position:absolute;left:12px;right:12px;top:calc(12px + env(safe-area-inset-top));padding:12px 14px;border-radius:12px;background:rgba(0,0,0,.65);font-size:17px;font-weight:600;line-height:1.3;display:flex;gap:10px;align-items:flex-start}
+      .asis .asis-msg{padding:calc(10px + env(safe-area-inset-top)) 14px 10px;background:#000;font-size:17px;font-weight:600;line-height:1.3;display:flex;gap:10px;align-items:flex-start;min-height:72px;box-sizing:border-box}
       .asis .asis-punto{flex:none;width:14px;height:14px;border-radius:50%;margin-top:4px;background:rgb(${ROJO})}
       .asis .asis-pie{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px calc(14px + env(safe-area-inset-bottom));background:#000}
       .asis button{font:inherit;border:0;border-radius:10px;padding:10px 14px;background:#333;color:#fff;font-size:15px}
@@ -47,8 +49,8 @@ export function abrir() {
       .asis .asis-ayuda{font-size:13px;font-weight:400;opacity:.85;margin-top:4px}
       .asis .asis-hecho{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);font-size:20px;font-weight:700}
     </style>
+    <div class="asis-msg"><span class="asis-punto"></span><div><div class="asis-txt">Abriendo la cámara…</div><div class="asis-ayuda">Haz que el acta encaje en la silueta. La zona sombreada (nombres y firmas) se tapará en la foto.</div></div></div>
     <div class="asis-vista"><video playsinline muted autoplay></video><canvas class="asis-dib"></canvas>
-      <div class="asis-msg"><span class="asis-punto"></span><div><div class="asis-txt">Abriendo la cámara…</div><div class="asis-ayuda">Haz que el acta encaje en la silueta. La zona sombreada (nombres y firmas) se tapará en la foto.</div></div></div>
       <div class="asis-forzar" hidden><button class="asis-btnForzar">Hacer la foto igualmente</button></div>
     </div>
     <div class="asis-pie"><div class="asis-lado"><button class="asis-cerrar">Cerrar</button></div><button class="asis-disparo" disabled aria-label="Hacer la foto"></button><div class="asis-lado"></div></div>`;
@@ -61,6 +63,7 @@ export function abrir() {
     let lento = null;             // último resultado de la comprobación en segundo plano
     let pendiente = false, ultimoEnvio = 0, idEnvio = 0;
     let okDesde = 0;              // desde cuándo está todo bien y quieto
+    let ultimoBueno = 0;          // última vez que el seguimiento encontró la hoja
     let dibujadas = null;         // esquinas que se están dibujando (se acercan poco a poco a las reales)
 
     // ---------- trabajo en segundo plano (si el navegador no lo permite, se hace aquí mismo)
@@ -109,7 +112,7 @@ export function abrir() {
       // la comprobación vale si se hizo hace poco y con la hoja casi en el mismo sitio
       if (lento && Date.now() - lento.t < 1500) {
         const esq = lento.hoja && lento.hoja.esquinas;
-        if (esq && distancia(esq, rapido.hoja.esquinas, lado) < 0.04) return { ...lento, hoja: rapido.hoja, esquinasFinas: esq };
+        if (esq && distancia(esq, rapido.hoja.esquinas, lado) < TOLERANCIA) return { ...lento, hoja: rapido.hoja, esquinasFinas: esq };
       }
       return { estado: "comprobando", mensaje: MENSAJES.comprobando, hoja: rapido.hoja };
     }
@@ -123,10 +126,13 @@ export function abrir() {
         xPeq.drawImage(video, 0, 0, cPeq.width, cPeq.height);
         const r = evaluarHoja(xPeq.getImageData(0, 0, cPeq.width, cPeq.height)), k = w / cPeq.width;
         if (r.hoja && r.hoja.esquinas) r.hoja = { ...r.hoja, esquinas: r.hoja.esquinas.map(([x, y]) => [x * k, y * k]) };
+        // un fallo suelto (un fotograma movido, un reflejo) no borra lo que ya se había encontrado
+        if (r.estado !== "hoja" && rapido && rapido.estado === "hoja" && Date.now() - ultimoBueno < MS_GRACIA) { setTimeout(seguir, 30); return; }
+        if (r.estado === "hoja") ultimoBueno = Date.now();
         const antes = rapido; rapido = r;
         if (r.estado === "hoja" && !pendiente && Date.now() - ultimoEnvio > 150) comprobar();
         const e = estado(), lado = Math.max(w, h);
-        const quieto = antes && antes.hoja && antes.hoja.esquinas && r.hoja && r.hoja.esquinas && distancia(antes.hoja.esquinas, r.hoja.esquinas, lado) < 0.015;
+        const quieto = antes && antes.hoja && antes.hoja.esquinas && r.hoja && r.hoja.esquinas && distancia(antes.hoja.esquinas, r.hoja.esquinas, lado) < 0.03;
         if (e.estado === "ok" && quieto) { if (!okDesde) okDesde = Date.now(); } else okDesde = 0;
         mensaje(e.mensaje || MENSAJES.buscar, e.estado === "ok" ? VERDE : rapido.estado === "hoja" || ["alejate", "frente"].includes(rapido.estado) ? AMARILLO : ROJO);
         $(".asis-disparo").disabled = e.estado !== "ok";
@@ -149,12 +155,7 @@ export function abrir() {
         const esc = Math.min(W / w, H / h), ox = (W - w * esc) / 2, oy = (H - h * esc) / 2;
         const aPantalla = ([x, y]) => [ox + x * esc, oy + y * esc];
         const e = estado(), hoja = e.hoja && e.hoja.ok && !["buscar", "acercate"].includes(e.estado) ? e.hoja : null;
-        if (hoja && e.estado === "alejate") {
-          // el acta se sale de la imagen: solo el contorno de lo que se ve, y la guía en el centro
-          dibujadas = null; guia(W, H, dpr);
-          ctx.strokeStyle = `rgba(${AMARILLO},.9)`; ctx.lineWidth = 4 * dpr; ctx.beginPath();
-          hoja.esquinas.map(aPantalla).forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath(); ctx.stroke();
-        } else if (hoja) {
+        if (hoja) {
           // las esquinas dibujadas se acercan a las reales poco a poco: el dibujo sigue a la cámara sin dar saltos
           const real = hoja.esquinas.map(aPantalla);
           dibujadas = dibujadas ? dibujadas.map((p, i) => [p[0] + (real[i][0] - p[0]) * 0.5, p[1] + (real[i][1] - p[1]) * 0.5]) : real;
