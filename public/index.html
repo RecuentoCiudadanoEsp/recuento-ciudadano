@@ -356,6 +356,8 @@ table.comp tr.difiere td{background:var(--warn-soft)}
       <div class="card">
         <div class="step"><span class="n" id="paso2">2</span><h2>Foto del acta</h2></div>
         <p class="meta">Encuadra el acta entera, de frente y con luz, sin margen alrededor. Para proteger la privacidad de quienes han trabajado en la mesa, tapamos automáticamente la columna de la izquierda, donde van sus nombres y firmas. Si queda algún nombre o firma a la vista en otra parte, pulsa «Tapar un nombre o firma». Una foto con nombres a la vista no cuenta ni se publica hasta que la revisemos.</p>
+        <div id="asisBox" class="hide" style="margin-bottom:8px"><button class="primary" id="btnAsistente" style="width:100%">📷 Hacer la foto con ayuda</button>
+          <div class="meta" style="margin-top:4px">La cámara te guía y solo hace la foto cuando reconoce el acta entera. Después la endereza y tapa los nombres y firmas.</div></div>
         <label class="btn primary" for="foto" id="lblFoto">Hacer o elegir foto</label>
         <input type="file" id="foto" accept="image/*" capture="environment" class="hide">
         <div id="galeriaBox" class="hide" style="margin-top:8px">
@@ -793,7 +795,7 @@ function mesaNueva(){ const p=$("sProv").value, mu=$("sMuni").value, d=$("nDist"
   const id=`${p}-${mu}-${d.padStart(2,"0")}-${sc.padStart(3,"0")}-${m}`; const ex=MESAS.mesas.find(x=>x[0]===id);
   return {id,censo:ex?ex[1]:null,local:ex?ex[2]||null:null,prov:p,municipio:MESAS.municipios[mu],nueva:!ex}; }
 function mesaSel(){ if(MODO_NUEVA) return mesaNueva(); const id=$("sMesa").value; if(!id||!MESAS) return null; const m=MESAS.mesas.find(x=>x[0]===id); return m?{id,censo:m[1],local:m[2]||null,prov:$("sProv").value,municipio:MESAS.municipios[partes(id)[1]]}:null; }
-function mesaInfo(){ const m=mesaSel(); $("mesaInfo").innerHTML=m?`${m.local?`<b style="color:var(--ink); font-size:16px">${m.local}</b><br>`:""}${natural(m.municipio)} · Mesa ${partes(m.id)[4]} · código <span class="mono">${m.id}</span>${m.censo?` · electores aprox. ${fmt(m.censo)}`:""}${m.nueva?" · <b>mesa nueva, se revisará a mano</b>":""}`:""; validar(); guardarBorrador(); if(m&&CFG.solo_sin_acta&&!m.nueva) avisoYaHayActa(m); }
+function mesaInfo(){ try{ if(IMG&&ASIS) dibujar(); }catch(err){} const m=mesaSel(); $("mesaInfo").innerHTML=m?`${m.local?`<b style="color:var(--ink); font-size:16px">${m.local}</b><br>`:""}${natural(m.municipio)} · Mesa ${partes(m.id)[4]} · código <span class="mono">${m.id}</span>${m.censo?` · electores aprox. ${fmt(m.censo)}`:""}${m.nueva?" · <b>mesa nueva, se revisará a mano</b>":""}`:""; validar(); guardarBorrador(); if(m&&CFG.solo_sin_acta&&!m.nueva) avisoYaHayActa(m); }
 // Desde el martes 1 de diciembre solo se reciben actas de mesas sin ninguna: se avisa al elegir la mesa, antes de hacer la foto
 async function avisoYaHayActa(m){ try{ const d=await getJSON(`/api/public/prov/${m.prov}.json`); if(mesaSel()?.id!==m.id) return;
   if(d.mesas.some(x=>x.id===m.id&&x.fotos.some(f=>f.est!=="invalida"))) $("mesaInfo").insertAdjacentHTML("beforeend",`<div class="banner b-ok" style="margin-top:8px">De esta mesa ya tenemos el acta, ¡gracias! Ahora solo se reciben actas de mesas que aún no tienen ninguna. <a href="#mesa=${m.id}">Ver esta mesa</a></div>`); }catch(e){} }
@@ -842,17 +844,31 @@ document.addEventListener("keydown",e=>{ if(e.key!=="Enter"||!e.target.classList
 function leerCifras(){ const v=id=>{ const x=$(id).value; return x===""?null:Number(x); }; const c={cand:{}}; BASICOS.forEach(([k])=>c[k]=v("n-"+k)); CANDS.forEach(k=>c.cand[k.codigo]=v("c-"+k.codigo)); return c; }
 
 // ---------- formulario: foto y tapado ----------
-let IMG=null, RECTS=[], ROT=0, FOTO_TS=null; const AUTO=()=>(CFG.zonas_difuminado||[]).map(z=>({fx:z[0],fy:z[1],fw:z[2],fh:z[3]})); const cv=$("cv"), g=cv.getContext("2d");
+let IMG=null, RECTS=[], ROT=0, FOTO_TS=null;
+// Foto hecha con el asistente de cámara: el acta ya viene enderezada, así que la zona fija cae justo en la columna de
+// nombres y firmas; el asistente añade el pie del acta y, en las provincias con otro modelo de impreso, la parte de
+// arriba de esa columna. ASIS guarda el módulo del asistente mientras la foto actual sea suya.
+let ASIS=null;
+const presidenciaArriba=()=>{ const m=mesaSel(); return !!(ASIS&&m&&ASIS.PROVINCIAS_PRESIDENCIA_ARRIBA.includes(m.id.slice(0,2))); };
+const AUTO=()=>(ASIS&&ROT===0?ASIS.zonasTapado(CFG.zonas_difuminado||[],presidenciaArriba()):(CFG.zonas_difuminado||[])).map(z=>({fx:z[0],fy:z[1],fw:z[2],fh:z[3]})); const cv=$("cv"), g=cv.getContext("2d");
 // Dos maneras de poner la foto: con la cámara («foto») o, si está activado en la configuración, eligiendo una ya hecha
 // de la galería («fotoGaleria»). Las dos siguen el mismo camino; solo cambia la marca que se envía con el acta.
 let FOTO_ORIGEN="camara";
 // Con la galería activada, el botón principal es solo para la cámara; si no, en el ordenador también sirve para elegir.
-const textoBotonFoto=()=>CFG.galeria?"Hacer la foto":"Hacer o elegir foto";
-$("fotoGaleria").addEventListener("change",e=>{ const f=e.target.files[0]; if(!f) return; FOTO_ORIGEN="galeria"; $("foto").value=""; cargarFoto(f); });
-$("foto").addEventListener("change",e=>{ const f=e.target.files[0]; if(!f) return; FOTO_ORIGEN="camara"; $("fotoGaleria").value=""; cargarFoto(f); });
+const textoBotonFoto=()=>CFG.asistente&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia?"Usar la cámara normal":CFG.galeria?"Hacer la foto":"Hacer o elegir foto";
+$("fotoGaleria").addEventListener("change",e=>{ const f=e.target.files[0]; if(!f) return; ASIS=null; FOTO_ORIGEN="galeria"; $("foto").value=""; cargarFoto(f); });
+$("foto").addEventListener("change",e=>{ const f=e.target.files[0]; if(!f) return; ASIS=null; FOTO_ORIGEN="camara"; $("fotoGaleria").value=""; cargarFoto(f); });
 async function cargarFoto(f){ FOTO_TS=f.lastModified||Date.now();
   try{ IMG=await createImageBitmap(f,{imageOrientation:"from-image"}); }catch(err){ IMG=await createImageBitmap(f); }
-  ROT=0; RECTS=[]; LECTURA=null; tapar(false); $("editorBox").classList.remove("hide"); $("lblFoto").textContent="Hacer otra foto"; $("recuperado").classList.add("hide");
+  mostrarFoto(); }
+// Asistente de cámara (solo si está activado en la configuración). Se descarga al pulsar el botón, no antes.
+$("btnAsistente").addEventListener("click",async()=>{ let mod;
+  try{ mod=await import("/asistente/asistente.js"); }catch(err){ alert("No se ha podido abrir el asistente. Usa el botón de la cámara normal."); return; }
+  const r=await mod.abrir(); if(!r) return;
+  ASIS=r.reconocida?mod:null; FOTO_ORIGEN=r.reconocida?"asistente":"asistente_sin_reconocer"; FOTO_TS=Date.now(); $("foto").value=""; $("fotoGaleria").value="";
+  IMG=await createImageBitmap(r.canvas); mostrarFoto(); });
+function mostrarFoto(){
+  ROT=0; RECTS=[]; LECTURA=null; tapar(false); $("editorBox").classList.remove("hide"); $("lblFoto").textContent=CFG.asistente?textoBotonFoto():"Hacer otra foto"; $("recuperado").classList.add("hide");
   dibujar(); revisarEncuadre(); pedirLectura(); validar(); }
 // La foto se reduce a maxW de ancho y como mucho el doble de alto: así nunca pasa de lo que el servidor acepta abrir.
 function lienzo(maxW){ const rot=ROT%180!==0; const w0=rot?IMG.height:IMG.width, h0=rot?IMG.width:IMG.height; const s=Math.min(1,maxW/w0,2*maxW/h0);
@@ -996,7 +1012,7 @@ $("btnEnviar").addEventListener("click",async()=>{
     $("resultado").innerHTML=`<div class="banner b-ok"><b>¡Enviada, gracias!</b> ${antesDeTotales()?"Las cifras y las fotos se publicarán a partir de las 21:00 (hora peninsular), cuando cierren todos los colegios, también en Canarias. Hasta entonces la ficha de la mesa solo muestra si está verificada.":"Tus cifras aparecerán en la ficha de la mesa en un minuto. La foto se hará pública cuando otra persona envíe la misma acta (o la revisemos)."}${d.foto_en_revision?" Hemos detectado algo raro en la foto (mucho fondo o algún nombre sin tapar), así que la revisaremos antes de publicarla.":""}
       <div class="row" style="margin-top:10px"><a class="btn small" href="#mesa=${d.mesa_id}">Ver mi mesa</a><button class="small" id="btnShareMesa">Compartir</button><button class="small" id="btnOtra">Enviar otra mesa</button></div></div>`;
     $("btnShareMesa").onclick=()=>compartir(`He fotografiado el acta de mi mesa electoral. Cuando cierre tu colegio, haz lo mismo:`,url);
-    $("btnOtra").onclick=()=>{ IMG=null; RECTS=[]; LECTURA=null; $("foto").value=""; $("fotoGaleria").value=""; FOTO_ORIGEN="camara"; $("editorBox").classList.add("hide"); $("lblFoto").textContent=textoBotonFoto();
+    $("btnOtra").onclick=()=>{ IMG=null; ASIS=null; RECTS=[]; LECTURA=null; $("foto").value=""; $("fotoGaleria").value=""; FOTO_ORIGEN="camara"; $("editorBox").classList.add("hide"); $("lblFoto").textContent=textoBotonFoto();
       document.querySelectorAll("#fBasicos input,#fCands input").forEach(i=>i.value=""); $("resultado").innerHTML=""; $("iaInfo").textContent="";
       if(MODO_NUEVA) modoNueva(false); $("sMuni").dispatchEvent(new Event("change")); validar(); window.scrollTo(0,0); };   // se quedan provincia y municipio
   }catch(e){ $("resultado").innerHTML='<div class="banner b-bad">Sin conexión o error de red. Tus datos siguen aquí: vuelve a pulsar Enviar cuando tengas cobertura.</div>'; }
@@ -1500,6 +1516,9 @@ addEventListener("resize",menuNav); menuNav();
 (async()=>{
   try{ CFG=await getJSON("/api/config"); }catch(e){}
   $("galeriaBox").classList.toggle("hide",!CFG.galeria); $("lblFoto").textContent=textoBotonFoto();
+  // con el asistente activado, la cámara normal queda como segunda opción
+  const conAsis=!!(CFG.asistente&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia); $("asisBox").classList.toggle("hide",!conAsis);
+  $("lblFoto").classList.toggle("primary",!conAsis); if(conAsis) $("lblFoto").textContent="Usar la cámara normal";
   $("brand").textContent=CFG.nombre||"Recuento Ciudadano";
   // La hora se muestra siempre en hora peninsular, sea cual sea la zona horaria del móvil
   if(CFG.abre) $("abreTxt").textContent=new Date(CFG.abre).toLocaleString("es-ES",{weekday:"long",day:"numeric",month:"long",timeZone:"Europe/Madrid"})+", a las "+hhmm(CFG.abre)+" (hora peninsular)";

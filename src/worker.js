@@ -67,7 +67,7 @@ const ahora = () => Date.now();
 function config(env) {
   let zonas = []; try { zonas = JSON.parse(env.ZONAS_DIFUMINADO || "[]"); } catch {}
   return { nombre: env.NOMBRE || "Recuento Ciudadano", abre: env.ABRE, cierra: env.CIERRA || "", totales_desde: env.TOTALES_DESDE || env.ABRE,
-    turnstile_sitekey: env.TURNSTILE_SITEKEY || "", zonas_difuminado: zonas, modo_pruebas: env.MODO_PRUEBAS === "1", lectura_ia: iaActiva(env), galeria: env.GALERIA === "1",
+    turnstile_sitekey: env.TURNSTILE_SITEKEY || "", zonas_difuminado: zonas, modo_pruebas: env.MODO_PRUEBAS === "1", lectura_ia: iaActiva(env), galeria: env.GALERIA === "1", asistente: env.ASISTENTE === "1",
     apuntarse_hasta: env.APUNTARSE_HASTA || env.ABRE, ver_apuntados_hasta: env.VER_APUNTADOS_HASTA || "", minutos_entre_apuntados: Number(env.MINUTOS_ENTRE_APUNTADOS || 15),
     minutos_entre_denuncias: Number(env.DENUNCIAS_MINUTOS || 10), denuncias_por_conexion: Number(env.DENUNCIAS_POR_CONEXION || 3), solo_sin_acta: soloMesasSinActa(env) };
 }
@@ -239,6 +239,10 @@ async function recibirEnvio(req, env) {
   // igual. Una foto ya hecha puede haber pasado de un móvil a otro (por ejemplo, reenviada por mensajería); por eso la web
   // pide subir solo fotos propias. Si el botón está apagado, la marca no se acepta.
   if (d.origen === "galeria" && env.GALERIA === "1") flags.push("galeria");
+  // Foto hecha con el asistente de cámara (si ASISTENTE = "1"): «asistente» si el acta se reconoció y se enderezó en el
+  // móvil, «asistente_sin_reconocer» si la persona la hizo igualmente sin que se reconociera. Solo informa: cuenta igual.
+  if (env.ASISTENTE === "1" && d.origen === "asistente") flags.push("asistente");
+  if (env.ASISTENTE === "1" && d.origen === "asistente_sin_reconocer") flags.push("asistente_sin_reconocer");
   if (Number.isFinite(d.ts_foto) && env.MODO_PRUEBAS !== "1" && d.ts_foto < Date.parse(env.ABRE) - 5 * 60 * 1000) flags.push("foto_antes_apertura");
   let geoOk = null, geoDist = null;
   if (d.geo && Number.isFinite(d.geo.lat) && Number.isFinite(d.geo.lon) && mesa.lat != null && mesa.lon != null) {

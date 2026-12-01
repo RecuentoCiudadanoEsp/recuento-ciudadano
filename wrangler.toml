@@ -137,6 +137,7 @@ MAX_ENVIOS_DISPOSITIVO_10MIN = "10"
 # (20: quien fotografía un colegio grande puede enviar todas sus mesas sin que vayan a revisión)
 MAX_MESAS_DISPOSITIVO_30MIN = "20"
 DISTANCIA_MAX_METROS = "400"
+ASISTENTE = "1"                # asistente de cámara: reconoce el acta, la endereza y tapa los nombres
 GALERIA = "1"                  # igual que en la pública
 LECTURA_IA = "1"               # lectura automática de las fotos con Workers AI ("0" para desactivarla)
 MAX_LECTURAS_IP_10MIN = "1000000"   # en pruebas, sin límite: la prueba de carga sale toda de la misma conexión (en la pública: 300)
