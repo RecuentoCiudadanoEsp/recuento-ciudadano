@@ -342,6 +342,18 @@ if __name__ == "__main__":
     s, r = get("/admin/api/oficial", admin=True, method="POST", body={"prov": "12", "datos": con_secc}); check("carga el dato oficial por sección", s == 200 and r.get("secciones") == 1, r)
     time.sleep(1.5)  # el JSON público tiene 1 s de caché en modo pruebas
     s, r = get("/api/public/oficial/12.json"); check("y se publica la sección", s == 200 and r["secciones"]["002-01-001"]["cand"] == {"C01": 97}, r)
+    # ---- Discrepancias: la mesa de Aín (única de su sección) frente a un dato oficial igual y otro distinto
+    s, p = get("/api/public/prov/12.json"); ain = next(x for x in p["mesas"] if x["id"] == "12-002-01-001-U")
+    c = ain["cifras"]; igual = {"votantes": c["votantes"], "nulos": c["nulos"], "blanco": c["blanco"], "cand": dict(c["cand"])}
+    get("/admin/api/oficial", admin=True, method="POST", body={"prov": "12", "datos": {"tipo": "provisional", "secciones": {"002-01-001": igual}}})
+    time.sleep(1.5); s, d = get("/api/public/discrepancias/12.json"); caso = next((x for x in d["casos"] if x["secc"] == "002-01-001"), None)
+    check("discrepancias: sección de una mesa con las mismas cifras → coincide", ain["estado"] in ("verificada", "validada") and caso and caso["tipo"] == "coincide" and d["cuenta"]["coincide"] >= 1, caso)
+    k1, k2 = sorted(c["cand"], key=lambda k: -c["cand"][k])[:2]; distinto = json.loads(json.dumps(igual)); distinto["cand"][k1] += 3; distinto["cand"][k2] -= 3
+    get("/admin/api/oficial", admin=True, method="POST", body={"prov": "12", "datos": {"tipo": "provisional", "secciones": {"002-01-001": distinto}}})
+    time.sleep(1.5); s, d = get("/api/public/discrepancias/12.json"); caso = next((x for x in d["casos"] if x["secc"] == "002-01-001"), None)
+    check("…y con 3 votos pasados de una candidatura a otra → no coincide, 3 votos", caso and caso["tipo"] == "difiere" and caso["votos"] == 3, caso and (caso["tipo"], caso["votos"]))
+    s, n = get("/api/public/discrepancias.json"); check("el resumen de España cuenta la provincia", n["provincias"].get("12", {}).get("difiere", 0) >= 1, n)
+    s, q = get("/admin/api/cola?estado=pendiente&limit=5", admin=True); check("la cola de pendientes responde ordenada por prioridad", s == 200 and "mesas" in q, s)
     s, r = get("/admin/api/oficial", admin=True, method="POST", body={"prov": "12", "datos": bueno}); check("se puede volver a cargar el dato anterior", s == 200, r)
     # ---- Ninguna foto se publica sin lectura automática. Si el servicio está saturado, la foto espera sin gastar intentos;
     #      si el modelo contesta algo ilegible, se reintenta hasta 6 veces y después queda para la revisión manual
