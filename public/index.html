@@ -1376,10 +1376,10 @@ async function verDiscrepancias(p,refresco){
       return `<div class="card" style="margin-bottom:10px"><h3 style="margin:0 0 6px">${esc(muniN(l[0]))} <span class="meta" style="font-weight:400">· ${fmt(l.length)}</span></h3><table>`+
         l.sort((a,b)=>a.secc.localeCompare(b.secc)).map(c=>{ const ds=c.secc.split("-")[1]; const cab=dists.size>1&&ds!==ultimo?`<tr><td colspan="2" class="meta" style="padding-top:8px"><b>Distrito ${Number(ds)}</b></td></tr>`:""; ultimo=ds;
           const destino=(c.mesas.find(m=>m.acta)||c.mesas[0]).id;
-          const letras=c.mesas.map(m=>m.id.split("-")[4]+(m.acta?"":"*")).join(", ");
-          return cab+`<tr class="link" data-id="${destino}"><td>Secc. ${seccTxt(c.secc.split("-")[2])} · Mesa${c.mesas.length>1?"s":""} ${esc(letras)}</td><td style="white-space:nowrap; text-align:right"><b>${DISC[c.tipo].ico} ${c.tipo==="difiere"||c.tipo==="no_cuadra"?`${fmt(c.votos)} voto${c.votos===1?"":"s"}`:DISC[c.tipo].t}</b> ›</td></tr>`; }).join("")+`</table></div>`; }).join("")+
+          const letras=c.mesas.map(m=>`<a href="#mesa=${m.id}" data-mesa>${m.id.split("-")[4]}</a>${m.acta?"":"*"}`).join(", ");
+          return cab+`<tr class="link" data-id="${destino}"><td>Secc. ${seccTxt(c.secc.split("-")[2])} · Mesa${c.mesas.length>1?"s":""} ${letras}</td><td style="white-space:nowrap; text-align:right"><b>${DISC[c.tipo].ico} ${c.tipo==="difiere"||c.tipo==="no_cuadra"?`${fmt(c.votos)} voto${c.votos===1?"":"s"}`:DISC[c.tipo].t}</b> ›</td></tr>`; }).join("")+`</table></div>`; }).join("")+
       `<p class="meta">* Mesa sin acta verificada.</p>`;
-    $("discLista").querySelectorAll("tr.link").forEach(tr=>tr.onclick=()=>{ DESDE_DISC=p; location.hash="mesa="+tr.dataset.id; }); };
+    $("discLista").querySelectorAll("tr.link").forEach(tr=>tr.onclick=ev=>{ DESDE_DISC=p; if(ev.target.closest("a[data-mesa]")) return; location.hash="mesa="+tr.dataset.id; }); };
   $("discMuni").oninput=pintar; if(!refresco) $("discMuni").value=""; pintar();
 }
 // «Busca tu mesa»: provincia y municipio; después, el colegio por su nombre o su calle (como en «Me apunto») o el distrito y
@@ -1413,17 +1413,26 @@ function pintarBusqueda(){ const k=BD.muni; if(!k) return;
       ms.map(([id])=>{ const t=id.split("-"), cs=casoDe(id); return `<tr class="link" data-id="${id}"><td>Mesa ${t[4]} · Dto. ${Number(t[2])} · Secc. ${seccTxt(t[3])}</td><td style="text-align:right">${cs?`<b>${DISC[cs.tipo].ico} ${DISC[cs.tipo].t}</b>`:'<span class="meta">sin comparar</span>'} ›</td></tr>`; }).join("")+`</table></div>`; }).join("")+extra;
   $("dbLista").querySelectorAll("tr.link").forEach(tr=>tr.onclick=()=>{ DESDE_DISC=""; location.hash="mesa="+tr.dataset.id; }); }
 // Bloque de la ficha de una mesa: su sección comparada con el dato oficial
-function tablaDisc(caso,cands){ const sig=Object.fromEntries(cands.map(k=>[k.codigo,k.siglas])); const completa=caso.tipo==="difiere"||caso.tipo==="coincide";
-  const filas=[["Votantes","votantes"],["Nulos","nulos"],["En blanco","blanco"]].map(([t,k])=>({t,a:caso.acta[k],o:caso.oficial[k],r:caso.resta[k]}));
+// Si la sección tiene varias actas, debajo se pueden ver una a una (con enlace a cada mesa)
+function tablaDisc(caso,cands,porMesa,id){ const sig=Object.fromEntries(cands.map(k=>[k.codigo,k.siglas])); const completa=caso.tipo==="difiere"||caso.tipo==="coincide";
+  const conActa=caso.mesas.filter(m=>m.acta&&porMesa&&porMesa[m.id]); const varias=conActa.length>1;
+  const val=(c,k,cod)=>cod?((c.cand||{})[cod]||0):c[k];
+  const filas=[["Votantes","votantes"],["Nulos","nulos"],["En blanco","blanco"]].map(([t,k])=>({t,k,a:caso.acta[k],o:caso.oficial[k],r:caso.resta[k]}));
   const cods=[...new Set([...cands.map(k=>k.codigo),...Object.keys(caso.oficial.cand||{})])];
-  const cf=cods.map(c=>({t:c.startsWith("?")?c.slice(1):(sig[c]||c),cand:true,a:(caso.acta.cand||{})[c]||0,o:(caso.oficial.cand||{})[c]||0,r:(caso.resta.cand||{})[c]||0})).sort((x,y)=>y.o-x.o);
+  const cf=cods.map(c=>({t:c.startsWith("?")?c.slice(1):(sig[c]||c),cod:c,cand:true,a:(caso.acta.cand||{})[c]||0,o:(caso.oficial.cand||{})[c]||0,r:(caso.resta.cand||{})[c]||0})).sort((x,y)=>y.o-x.o);
   const n=caso.mesas.filter(m=>m.acta).length;
-  const titA=caso.mesas.length===1?"Acta":n>1?`Actas (${n})`:"Acta";
-  return `<div class="tablewrap"><table class="comp"><tr><th></th><th>${titA}</th><th>Interior</th><th>${completa?"Dif.":"Resta"}</th></tr>`+[...filas,...cf].map(f=>{ const mal=completa?f.r!==0:f.r<0;
-    return `<tr${mal?' class="difiere"':""}><td>${f.cand?`<i class="cuad" style="background:${colorPartido(f.t)}"></i>`:""}${esc(f.t)}</td><td>${fmt(f.a)}</td><td>${fmt(f.o)}</td><td>${completa?(f.r?conSigno(f.r):"="):fmt(f.r)}</td></tr>`; }).join("")+`</table></div>`; }
-function bloqueDisc(caso,id,cands,d){ if(!caso) return ""; const x=DISC[caso.tipo]; const pt=caso.secc.split("-");
+  const titA=caso.mesas.length===1?"Acta":varias?"Suma":n>1?`Actas (${n})`:"Acta";
+  const nombre=f=>`${f.cand?`<i class="cuad" style="background:${colorPartido(f.t)}"></i>`:""}${esc(f.t)}`;
+  const principal=`<div class="tablewrap"><table class="comp"><tr><th></th><th>${titA}</th><th>Interior</th><th>${completa?"Dif.":"Resta"}</th></tr>`+[...filas,...cf].map(f=>{ const mal=completa?f.r!==0:f.r<0;
+    return `<tr${mal?' class="difiere"':""}><td>${nombre(f)}</td><td>${fmt(f.a)}</td><td>${fmt(f.o)}</td><td>${completa?(f.r?conSigno(f.r):"="):fmt(f.r)}</td></tr>`; }).join("")+`</table></div>`;
+  if(!varias) return principal;
+  const cab=conActa.map(m=>`<th>${m.id===id?`Mesa ${m.id.split("-")[4]}`:`<a href="#mesa=${m.id}">Mesa ${m.id.split("-")[4]}</a>`}</th>`).join("");
+  return principal+`<details style="margin-top:8px"><summary class="meta" style="cursor:pointer"><b>Ver cada acta por separado</b></summary><div class="tablewrap"><table class="comp"><tr><th></th>${cab}<th>Suma</th></tr>`+
+    [...filas,...cf].map(f=>`<tr><td>${nombre(f)}</td>${conActa.map(m=>`<td>${fmt(val(porMesa[m.id],f.k,f.cod))}</td>`).join("")}<td><b>${fmt(f.a)}</b></td></tr>`).join("")+`</table></div></details>`; }
+function bloqueDisc(caso,id,cands,d,porMesa){ if(!caso) return ""; const x=DISC[caso.tipo]; const pt=caso.secc.split("-");
   const otras=caso.mesas.filter(m=>!m.acta); const letra=m=>"mesa "+m.id.split("-")[4];
-  const lista=caso.mesas.map(m=>`<b>Mesa ${m.id.split("-")[4]}</b>${m.id===id?" (esta)":""}: ${m.acta?"acta verificada":m.estado?"acta sin verificar":"sin acta"}`).join(" · ");
+  // Cada mesa de la sección enlaza a su propia ficha
+  const lista=caso.mesas.map(m=>`${m.id===id?`<b>Mesa ${m.id.split("-")[4]}</b> (esta)`:`<a href="#mesa=${m.id}"><b>Mesa ${m.id.split("-")[4]}</b></a>`}: ${m.acta?"acta verificada":m.estado?"acta sin verificar":"sin acta"}`).join(" · ");
   const unaMesa=caso.mesas.length===1;
   const frase={
     difiere:`<b>≠ No coincide con el dato de Interior: ${fmt(caso.votos)} voto${caso.votos===1?"":"s"} de diferencia.</b> ${unaMesa?"":`Se compara la suma de las ${caso.mesas.length} mesas de la sección, todas con acta verificada. `}La foto del acta está aquí para comprobarlo. El escrutinio general empieza el viernes 4 de diciembre: es el momento de revisarlo.`,
@@ -1434,8 +1443,10 @@ function bloqueDisc(caso,id,cands,d){ if(!caso) return ""; const x=DISC[caso.tip
   return `<div class="card" style="margin-bottom:14px"><h2>${caso.nivel==="mesa"?"Comparación con el dato oficial":"Comparación con el dato oficial de la sección"}</h2>
     <div class="banner ${x.cls}" style="margin:8px 0">${frase}</div>
     ${unaMesa?(caso.nivel==="seccion"?`<p class="meta" style="margin:4px 0">Esta sección censal tiene una sola mesa, así que su dato oficial es el de esta mesa.</p>`:""):`<p class="meta" style="margin:4px 0">Sección ${seccTxt(pt[2])} (distrito ${Number(pt[1])}): ${lista}.</p>`}
-    ${tablaDisc(caso,cands)}${subir?`<div class="row" style="margin-top:10px">${subir}</div>`:""}
+    ${tablaDisc(caso,cands,porMesa,id)}${subir?`<div class="row" style="margin-top:10px">${subir}</div>`:""}
     <p class="meta" style="margin-top:8px">${fuenteDisc(d)}. El voto desde el extranjero (CERA) no se suma a ninguna mesa.${caso.tipo==="completar"?" Si la resta sale imposible (menos de cero), pasa a «No cuadra».":""}</p></div>`; }
+// Cifras de las mesas verificadas o validadas de la provincia, para ver cada acta de la sección por separado
+const actasDe=d=>Object.fromEntries((d.mesas||[]).filter(m=>(m.estado==="verificada"||m.estado==="validada")&&m.cifras).map(m=>[m.id,m.cifras]));
 async function discDeMesa(p,id){ const d=await cargarDisc(p); if(!d) return {d:null,caso:null}; return {d,caso:d.casos.find(c=>c.mesas.some(m=>m.id===id))||null}; }
 async function verMesa(id,refresco){
   const p=(id||"").slice(0,2), pt=(id||"").split("-"); const deDisc=DESDE_DISC!==null;
@@ -1448,7 +1459,7 @@ async function verMesa(id,refresco){
     $("mesaSub").innerHTML=`${ref&&ref[2]?`<b>${esc(ref[2])}</b> · `:""}Distrito ${Number(pt[2])} · Sección ${seccTxt(pt[3])} · ${esc(natural(nombreProv(p)))}<br><span class="mono">${esc(id)}</span>`;
     apuntadosMesa(p,pt,ref);
     const otra=abierto()?`<a class="btn primary" href="#enviar=${encodeURIComponent(id)}">${m?"Enviar otra foto de esta mesa":"¿Estás allí? Envía la tuya"}</a>`:"";
-    if(!m){ $("mesaCuerpo").innerHTML=`<div class="card" style="margin-bottom:14px"><p>Aún no hay fotos de esta mesa.</p>${otra}</div>`+bloqueDisc(dc.caso,id,d.candidaturas||[],dc.d); return; }
+    if(!m){ $("mesaCuerpo").innerHTML=`<div class="card" style="margin-bottom:14px"><p>Aún no hay fotos de esta mesa.</p>${otra}</div>`+bloqueDisc(dc.caso,id,d.candidaturas||[],dc.d,actasDe(d)); return; }
     const cands=d.candidaturas||[]; const BAS=[["electores","Electores"],["votantes","Votantes"],["nulos","Nulos"],["blanco","En blanco"]];
     const oculto=d.totales_visibles===false;
     const fuentes=m.indep>=2?` · ${m.indep} personas distintas con las mismas cifras`:"";
@@ -1459,7 +1470,7 @@ async function verMesa(id,refresco){
         <div class="basicas">${BAS.map(([k,t])=>`<div><b>${fmt(c[k])}</b><span>${t}</span></div>`).join("")}</div>
         <table><tr><th>Candidatura</th><th>Votos</th></tr>${lista.map(([k,v])=>`<tr><td><i class="cuad" style="background:${colorPartido(k.siglas)}"></i>${esc(k.siglas)}</td><td>${fmt(v)}</td></tr>`).join("")}</table></div>`; }
     // Comparación con el dato oficial de su sección (o de la mesa), calculada en el servidor solo con actas verificadas
-    if(!oculto&&dc.caso) h=bloqueDisc(dc.caso,id,cands,dc.d)+h;
+    if(!oculto&&dc.caso) h=bloqueDisc(dc.caso,id,cands,dc.d,actasDe(d))+h;
     else if(!oculto&&dc.d&&dc.d.fuente&&!(m.estado==="verificada"||m.estado==="validada")) h+=`<p class="meta" style="margin:0 0 14px">La comparación con el dato oficial aparecerá cuando el acta de esta mesa esté verificada (dos personas con las mismas cifras) o revisada a mano.</p>`;
     // En cada foto, solo lo que difiere de las cifras de arriba
     const difs=fc=>{ if(!fc) return ""; if(!m.cifras) return cands.map(k=>`${esc(k.siglas)} ${fmt(fc.cand[k.codigo])}`).join(" · ");
