@@ -176,6 +176,12 @@ footer .xpie{display:inline-flex; align-items:center; gap:5px; vertical-align:-2
 table.comp td:not(:first-child), table.comp th:not(:first-child){text-align:right; white-space:nowrap}
 table.comp td .meta{font-size:12px}
 table.comp tr.difiere td{background:var(--warn-soft)}
+table.comp.porMesa{font-size:12px}
+table.comp.porMesa th, table.comp.porMesa td{padding-left:3px; padding-right:3px}
+table.comp.porMesa td:first-child{font-size:11px; line-height:1.3}
+table.comp.porMesa td:first-child .cuad{margin-right:3px}
+table.comp.porMesa th:not(:first-child){white-space:normal}   /* «Mesa A» puede ir en dos líneas para que quepa en el móvil */
+table.comp.porMesa .esta{box-shadow:inset 0 0 0 99px rgba(35,98,106,.09)}
 .basicas div{background:var(--paper); border-radius:8px; padding:8px 10px}
 .basicas b{display:block; font-family:var(--mono); font-size:20px; font-variant-numeric:tabular-nums}
 .basicas span{font-size:12.5px; color:var(--muted)}
@@ -1442,7 +1448,8 @@ function pintarBusqueda(){ const k=BD.muni; if(!k) return;
       ms.map(([id])=>{ const t=id.split("-"), cs=casoDe(id); return `<tr class="link" data-id="${id}"><td>Mesa ${t[4]} · Dto. ${Number(t[2])} · Secc. ${seccTxt(t[3])}</td><td style="text-align:right">${cs?`<b>${DISC[cs.tipo].ico} ${DISC[cs.tipo].t}</b>`:'<span class="meta">sin comparar</span>'} ›</td></tr>`; }).join("")+`</table></div>`; }).join("")+extra;
   $("dbLista").querySelectorAll("tr.link").forEach(tr=>tr.onclick=()=>{ DESDE_DISC=""; location.hash="mesa="+tr.dataset.id; }); }
 // Bloque de la ficha de una mesa: su sección comparada con el dato oficial
-// Si la sección tiene varias actas, debajo se pueden ver una a una (con enlace a cada mesa)
+// Si la sección tiene varias actas, hay una columna por mesa (con enlace a su ficha) antes de la suma, para ver de un
+// vistazo cuánto aporta cada una. La columna de la mesa que se está mirando va sombreada.
 function tablaDisc(caso,cands,porMesa,id){ const sig=Object.fromEntries(cands.map(k=>[k.codigo,k.siglas])); const completa=caso.tipo==="difiere"||caso.tipo==="coincide";
   const conActa=caso.mesas.filter(m=>m.acta&&porMesa&&porMesa[m.id]); const varias=conActa.length>1;
   const val=(c,k,cod)=>cod?((c.cand||{})[cod]||0):c[k];
@@ -1450,14 +1457,12 @@ function tablaDisc(caso,cands,porMesa,id){ const sig=Object.fromEntries(cands.ma
   const cods=[...new Set([...cands.map(k=>k.codigo),...Object.keys(caso.oficial.cand||{})])];
   const cf=cods.map(c=>({t:c.startsWith("?")?c.slice(1):(sig[c]||c),cod:c,cand:true,a:(caso.acta.cand||{})[c]||0,o:(caso.oficial.cand||{})[c]||0,r:(caso.resta.cand||{})[c]||0})).sort((x,y)=>y.o-x.o);
   const n=caso.mesas.filter(m=>m.acta).length;
-  const titA=caso.mesas.length===1?"Acta":varias?"Suma":n>1?`Actas (${n})`:"Acta";
-  const nombre=f=>`${f.cand?`<i class="cuad" style="background:${colorPartido(f.t)}"></i>`:""}${esc(f.t)}`;
-  const principal=`<div class="tablewrap"><table class="comp"><tr><th></th><th>${titA}</th><th>Interior</th><th>${completa?"Dif.":"Resta"}</th></tr>`+[...filas,...cf].map(f=>{ const mal=completa?f.r!==0:f.r<0;
-    return `<tr${mal?' class="difiere"':""}><td>${nombre(f)}</td><td>${fmt(f.a)}</td><td>${fmt(f.o)}</td><td>${completa?(f.r?conSigno(f.r):"="):fmt(f.r)}</td></tr>`; }).join("")+`</table></div>`;
-  if(!varias) return principal;
-  const cab=conActa.map(m=>`<th>${m.id===id?`Mesa ${m.id.split("-")[4]}`:`<a href="#mesa=${m.id}">Mesa ${m.id.split("-")[4]}</a>`}</th>`).join("");
-  return principal+`<details style="margin-top:8px"><summary class="meta" style="cursor:pointer"><b>Ver cada acta por separado</b></summary><div class="tablewrap"><table class="comp"><tr><th></th>${cab}<th>Suma</th></tr>`+
-    [...filas,...cf].map(f=>`<tr><td>${nombre(f)}</td>${conActa.map(m=>`<td>${fmt(val(porMesa[m.id],f.k,f.cod))}</td>`).join("")}<td><b>${fmt(f.a)}</b></td></tr>`).join("")+`</table></div></details>`; }
+  const titA=varias?"Suma":caso.mesas.length>1&&n>1?`Actas (${n})`:"Acta";
+  const letra=m=>m.id.split("-")[4]; const esta=m=>m.id===id?' class="esta"':"";
+  const cabMesas=varias?conActa.map(m=>`<th${esta(m)}>${m.id===id?`Mesa ${letra(m)}`:`<a href="#mesa=${m.id}">Mesa ${letra(m)}</a>`}</th>`).join(""):"";
+  const celdas=f=>varias?conActa.map(m=>`<td${esta(m)}>${fmt(val(porMesa[m.id],f.k,f.cod))}</td>`).join(""):"";
+  return `<div class="tablewrap"><table class="comp${varias?" porMesa":""}"><tr><th></th>${cabMesas}<th>${titA}</th><th>Interior</th><th>${completa?"Dif.":"Resta"}</th></tr>`+[...filas,...cf].map(f=>{ const mal=completa?f.r!==0:f.r<0;
+    return `<tr${mal?' class="difiere"':""}><td>${f.cand?`<i class="cuad" style="background:${colorPartido(f.t)}"></i>`:""}${esc(f.t).replace("+","+<wbr>")}</td>${celdas(f)}<td>${varias?`<b>${fmt(f.a)}</b>`:fmt(f.a)}</td><td>${fmt(f.o)}</td><td>${completa?(f.r?conSigno(f.r):"="):fmt(f.r)}</td></tr>`; }).join("")+`</table></div>`; }
 function bloqueDisc(caso,id,cands,d,porMesa){ if(!caso) return ""; const x=DISC[caso.tipo]; const pt=caso.secc.split("-");
   const otras=caso.mesas.filter(m=>!m.acta); const letra=m=>"mesa "+m.id.split("-")[4];
   // Cada mesa de la sección enlaza a su propia ficha
@@ -1471,7 +1476,7 @@ function bloqueDisc(caso,id,cands,d,porMesa){ if(!caso) return ""; const x=DISC[
   const subir=caso.tipo==="completar"&&abierto()?otras.filter(m=>!m.estado).map(m=>`<a class="btn small" href="#enviar=${encodeURIComponent(m.id)}">¿Tienes la foto del acta de la ${letra(m)}? Súbela</a>`).join(" "):"";
   return `<div class="card" style="margin-bottom:14px"><h2>${caso.nivel==="mesa"?"Comparación con el dato oficial":"Comparación con el dato oficial de la sección"}</h2>
     <div class="banner ${x.cls}" style="margin:8px 0">${frase}</div>
-    ${unaMesa?(caso.nivel==="seccion"?`<p class="meta" style="margin:4px 0">Esta sección censal tiene una sola mesa, así que su dato oficial es el de esta mesa.</p>`:""):`<p class="meta" style="margin:4px 0">Sección ${seccTxt(pt[2])} (distrito ${Number(pt[1])}): ${lista}.</p>`}
+    ${unaMesa?(caso.nivel==="seccion"?`<p class="meta" style="margin:4px 0">Esta sección censal tiene una sola mesa, así que su dato oficial es el de esta mesa.</p>`:""):`<p class="meta" style="margin:4px 0">Sección ${seccTxt(pt[2])} (distrito ${Number(pt[1])}): ${lista}.</p><div class="row" style="margin:8px 0">${caso.mesas.filter(m=>m.id!==id).map(m=>`<a class="btn small" href="#mesa=${m.id}">Ver la mesa ${m.id.split("-")[4]} →</a>`).join("")}</div>`}
     ${tablaDisc(caso,cands,porMesa,id)}${subir?`<div class="row" style="margin-top:10px">${subir}</div>`:""}
     <p class="meta" style="margin-top:8px">${fuenteDisc(d)}. El voto desde el extranjero (CERA) no se suma a ninguna mesa.${caso.tipo==="completar"?" Si la resta sale imposible (menos de cero), pasa a «No cuadra».":""}</p></div>`; }
 // Cifras de las mesas verificadas o validadas de la provincia, para ver cada acta de la sección por separado
