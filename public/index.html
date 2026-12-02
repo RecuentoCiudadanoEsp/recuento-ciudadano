@@ -365,6 +365,7 @@ table.comp tr.difiere td{background:var(--warn-soft)}
           <input type="file" id="fotoGaleria" accept="image/*" class="hide">
           <div class="meta" style="margin-top:4px">Sube solo una foto que hayas hecho tú del acta. Si te la ha pasado otra persona, mejor que la suba ella: la misma foto subida dos veces no es una comprobación independiente.</div>
         </div>
+        <div id="enderezando" class="meta hide" style="margin-top:8px">Enderezando la foto y buscando los nombres y firmas que hay que tapar…</div>
         <div id="editorBox" class="hide" style="margin-top:12px">
           <div class="editor" id="editor"><canvas id="cv"></canvas></div>
           <div class="banner b-warn hide" id="avisoEncuadre" style="margin-top:8px"></div>
@@ -863,12 +864,21 @@ $("fotoGaleria").addEventListener("change",e=>{ const f=e.target.files[0]; if(!f
 $("foto").addEventListener("change",e=>{ const f=e.target.files[0]; if(!f) return; ASIS=null; FOTO_ORIGEN="camara"; $("fotoGaleria").value=""; cargarFoto(f); });
 async function cargarFoto(f){ FOTO_TS=f.lastModified||Date.now();
   try{ IMG=await createImageBitmap(f,{imageOrientation:"from-image"}); }catch(err){ IMG=await createImageBitmap(f); }
-  mostrarFoto(); }
+  await enderezarFoto(); mostrarFoto(); }
+// Con el asistente activado, la foto hecha con la cámara normal o elegida de la galería también se endereza y se tapa
+// solo la columna de nombres y firmas, si se reconoce el acta. Si no, se queda tal cual, con la zona fija de siempre.
+// ENDEREZADA indica que la foto actual se ha enderezado así (se envía con el acta para que el servidor lo sepa).
+let ENDEREZADA=false;
+async function enderezarFoto(){ ENDEREZADA=false; if(!CFG.asistente||!IMG) return;
+  const aviso=$("enderezando"); aviso.classList.remove("hide"); await new Promise(r=>setTimeout(r,30));
+  try{ const mod=await import("/asistente/asistente.js"); const r=mod.prepararFoto(IMG);
+    if(r){ IMG=await createImageBitmap(r.canvas); ASIS={mod,zonas:r.zonas}; ENDEREZADA=true; } }catch(err){}
+  aviso.classList.add("hide"); }
 // Asistente de cámara (solo si está activado en la configuración). Se descarga al pulsar el botón, no antes.
 $("btnAsistente").addEventListener("click",async()=>{ let mod;
   try{ mod=await import("/asistente/asistente.js"); }catch(err){ alert("No se ha podido abrir el asistente. Usa el botón de la cámara normal."); return; }
   const r=await mod.abrir(); if(!r) return;
-  ASIS=r.reconocida?{mod,zonas:r.zonas||mod.zonasTapado(CFG.zonas_difuminado||[])}:null; FOTO_ORIGEN=r.reconocida?"asistente":"asistente_sin_reconocer"; FOTO_TS=Date.now(); $("foto").value=""; $("fotoGaleria").value="";
+  ASIS=r.reconocida?{mod,zonas:r.zonas||mod.zonasTapado(CFG.zonas_difuminado||[])}:null; ENDEREZADA=false; FOTO_ORIGEN=r.reconocida?"asistente":"asistente_sin_reconocer"; FOTO_TS=Date.now(); $("foto").value=""; $("fotoGaleria").value="";
   IMG=await createImageBitmap(r.canvas); mostrarFoto(); });
 function mostrarFoto(){
   ROT=0; RECTS=[]; LECTURA=null; tapar(false); $("editorBox").classList.remove("hide"); $("lblFoto").textContent=CFG.asistente?textoBotonFoto():"Hacer otra foto"; $("recuperado").classList.add("hide");
@@ -1008,14 +1018,14 @@ $("btnEnviar").addEventListener("click",async()=>{
     // Si la conexión se corta, se reintenta con los mismos datos: si el primer intento sí había llegado, el servidor
     // reconoce la foto y contesta como un envío correcto (no se duplica).
     const fd=new FormData(); fd.append("foto",foto,"acta.jpg"); fd.append("mini",mini,"mini.jpg"); if(tk) fd.append("turnstile",tk);
-    fd.append("datos",JSON.stringify({mesa_id:m.id,mesa_nueva:!!m.nueva,cifras:c,hash,dhash:dhash(grande),dispositivo:disp,ts_foto:FOTO_TS,origen:FOTO_ORIGEN,...(ASIS&&ROT===0?{zonas:zonasFoto()}:{})}));
+    fd.append("datos",JSON.stringify({mesa_id:m.id,mesa_nueva:!!m.nueva,cifras:c,hash,dhash:dhash(grande),dispositivo:disp,ts_foto:FOTO_TS,origen:FOTO_ORIGEN,...(ENDEREZADA?{enderezada:true}:{}),...(ASIS&&ROT===0?{zonas:zonasFoto()}:{})}));
     let r, d; for(let intento=0; intento<3; intento++){ try{ r=await fetch("/api/envio",{method:"POST",body:fd}); d=await r.json(); break; }catch(err){ if(intento===2) throw err; await new Promise(z=>setTimeout(z,1500*(intento+1))); } }
     if(!r.ok){ $("resultado").innerHTML=`<div class="banner b-bad">${ERRORES[d.error]||d.mensaje||"No se ha podido enviar. Inténtalo de nuevo."}</div>`; return; }
     const url=`${location.origin}/#mesa=${d.mesa_id}`; borrarBorrador();
     $("resultado").innerHTML=`<div class="banner b-ok"><b>¡Enviada, gracias!</b> ${antesDeTotales()?"Las cifras y las fotos se publicarán a partir de las 21:00 (hora peninsular), cuando cierren todos los colegios, también en Canarias. Hasta entonces la ficha de la mesa solo muestra si está verificada.":"Tus cifras aparecerán en la ficha de la mesa en un minuto. La foto se hará pública cuando otra persona envíe la misma acta (o la revisemos)."}${d.foto_en_revision?" Hemos detectado algo raro en la foto (mucho fondo o algún nombre sin tapar), así que la revisaremos antes de publicarla.":""}
       <div class="row" style="margin-top:10px"><a class="btn small" href="#mesa=${d.mesa_id}">Ver mi mesa</a><button class="small" id="btnShareMesa">Compartir</button><button class="small" id="btnOtra">Enviar otra mesa</button></div></div>`;
     $("btnShareMesa").onclick=()=>compartir(`He fotografiado el acta de mi mesa electoral. Cuando cierre tu colegio, haz lo mismo:`,url);
-    $("btnOtra").onclick=()=>{ IMG=null; ASIS=null; RECTS=[]; LECTURA=null; $("foto").value=""; $("fotoGaleria").value=""; FOTO_ORIGEN="camara"; $("editorBox").classList.add("hide"); $("lblFoto").textContent=textoBotonFoto();
+    $("btnOtra").onclick=()=>{ IMG=null; ASIS=null; ENDEREZADA=false; RECTS=[]; LECTURA=null; $("foto").value=""; $("fotoGaleria").value=""; FOTO_ORIGEN="camara"; $("editorBox").classList.add("hide"); $("lblFoto").textContent=textoBotonFoto();
       document.querySelectorAll("#fBasicos input,#fCands input").forEach(i=>i.value=""); $("resultado").innerHTML=""; $("iaInfo").textContent="";
       if(MODO_NUEVA) modoNueva(false); $("sMuni").dispatchEvent(new Event("change")); validar(); window.scrollTo(0,0); };   // se quedan provincia y municipio
   }catch(e){ $("resultado").innerHTML='<div class="banner b-bad">Sin conexión o error de red. Tus datos siguen aquí: vuelve a pulsar Enviar cuando tengas cobertura.</div>'; }

@@ -219,8 +219,9 @@ async function recibirEnvio(req, env) {
   // Comprobaciones de la imagen (foto grande y miniatura): zona de nombres tapada y aspecto de documento
   let zonas = []; try { zonas = JSON.parse(env.ZONAS_DIFUMINADO || "[]"); } catch {}
   // Con el asistente de cámara, la foto llega enderezada y la zona tapada ajustada a la rejilla del acta: se comprueba
-  // esa zona en vez de la fija, siempre que cubra al menos lo imprescindible (ver zonasAsistenteValidas)
-  if (env.ASISTENTE === "1" && String(d.origen || "").startsWith("asistente") && zonasAsistenteValidas(d.zonas)) zonas = d.zonas;
+  // esa zona en vez de la fija, siempre que cubra al menos lo imprescindible (ver zonasAsistenteValidas). Lo mismo con
+  // una foto de la cámara normal o de la galería que la web ha podido enderezar (marca «enderezada»).
+  if (env.ASISTENTE === "1" && (String(d.origen || "").startsWith("asistente") || d.enderezada === true) && zonasAsistenteValidas(d.zonas)) zonas = d.zonas;
   const anaFoto = analizarJPEG(fotoBuf, zonas), anaMini = analizarJPEG(miniBuf, zonas);
   if (!anaFoto.ok || !anaMini.ok) return json({ error: "formato_foto" }, 400);
   const avisosFoto = [...new Set([...avisosImagen(anaFoto), ...avisosImagen(anaMini)])];
@@ -308,12 +309,12 @@ async function servirFotoAdmin(env, tipo, hash) {
 
 // Zonas tapadas que manda el asistente de cámara: como mucho 5 rectángulos [x, y, ancho, alto] dentro de la foto, y uno
 // de ellos tiene que ser la columna de nombres y firmas con un tamaño mínimo (desde el borde izquierdo, de al menos un
-// 20 % de ancho, que empiece antes del 36 % del alto y llegue casi al pie). Así nadie puede mandar una zona de mentira
+// 20 % de ancho, que empiece antes del 41 % del alto y llegue casi al pie). Así nadie puede mandar una zona de mentira
 // para que la comprobación de nombres tapados pase sin tapar nada.
 export function zonasAsistenteValidas(z) {
   if (!Array.isArray(z) || !z.length || z.length > 5) return false;
   const bien = z.every(r => Array.isArray(r) && r.length === 4 && r.every(v => Number.isFinite(v) && v >= 0 && v <= 1) && r[0] + r[2] <= 1.001 && r[1] + r[3] <= 1.001 && r[2] > 0.005 && r[3] > 0.005);
-  return bien && z.some(r => r[0] <= 0.01 && r[0] + r[2] >= 0.2 && r[1] <= 0.36 && r[1] + r[3] >= 0.94);
+  return bien && z.some(r => r[0] <= 0.01 && r[0] + r[2] >= 0.2 && r[1] <= 0.41 && r[1] + r[3] >= 0.94);
 }
 
 // ---------------------------------------------------------------- muestra de fotos para descargar

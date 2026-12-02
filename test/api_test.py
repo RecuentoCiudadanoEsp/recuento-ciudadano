@@ -51,7 +51,7 @@ def multipart(campos):
         out.write(b"\r\n")
     out.write(f"--{bnd}--\r\n".encode()); return out.getvalue(), bnd
 
-def post_envio(cifras, variante=0, disp=None, ip="1.1.1.1", mesa="12-002-01-001-U", sin_tapar=False, lectura="auto", imagen=None, dhash=None, origen=None, zonas=None):
+def post_envio(cifras, variante=0, disp=None, ip="1.1.1.1", mesa="12-002-01-001-U", sin_tapar=False, lectura="auto", imagen=None, dhash=None, origen=None, zonas=None, enderezada=False):
     img = ImageOps.exif_transpose(Image.open(imagen or ACTA)).convert("RGB")
     if variante: img = img.rotate(variante * 0.3, expand=False, fillcolor="white")   # foto distinta => huella distinta
     if not sin_tapar: img = tapar(img, zonas)
@@ -61,6 +61,7 @@ def post_envio(cifras, variante=0, disp=None, ip="1.1.1.1", mesa="12-002-01-001-
              "dispositivo": disp or uuid.uuid4().hex, "geo": None, "ts_foto": None}
     if origen: datos["origen"] = origen
     if zonas: datos["zonas"] = zonas
+    if enderezada: datos["enderezada"] = True
     body, bnd = multipart({"foto": foto, "mini": mini, "datos": json.dumps(datos)})
     req = urllib.request.Request(BASE + "/api/envio", data=body, method="POST",
                                  headers={"content-type": f"multipart/form-data; boundary={bnd}", "cf-connecting-ip": ip})
@@ -561,6 +562,15 @@ if __name__ == "__main__":
     s, r = post_envio(cifras_ain(), variante=961, ip="10.95.2.2", mesa=ma2, origen="asistente", zonas=[[0, 0.32, 0.05, 0.1]]); cron()
     s2, q = get("/admin/api/mesa?id=" + ma2, admin=True); fl = [e["flags"] for e in q["mesas"][0]["envios"] if e["hash"] == r.get("hash")][0]
     check("una zona ajustada demasiado pequeña no se acepta", "nombres_sin_tapar" in fl, fl)
+    # ---- Foto de la galería que la web ha enderezado: también vale su zona ajustada (y conserva la marca de galería)
+    s, r = post_envio(cifras_ain(), variante=962, ip="10.95.2.3", mesa=ma2, origen="galeria", zonas=ajustada, enderezada=True); cron()
+    s2, q = get("/admin/api/mesa?id=" + ma2, admin=True); fl = [e["flags"] for e in q["mesas"][0]["envios"] if e["hash"] == r.get("hash")][0]
+    check("foto de la galería enderezada: " + ("se comprueba su zona ajustada" if asis else "con el asistente apagado se comprueba la fija"),
+          (("nombres_sin_tapar" not in fl) if asis else ("nombres_sin_tapar" in fl)) and (("galeria" in fl) == gal), fl)
+    # sin la marca «enderezada», una foto de la galería no puede cambiar la zona que se comprueba
+    s, r = post_envio(cifras_ain(), variante=963, ip="10.95.2.4", mesa=ma2, origen="galeria", zonas=ajustada); cron()
+    s2, q = get("/admin/api/mesa?id=" + ma2, admin=True); fl = [e["flags"] for e in q["mesas"][0]["envios"] if e["hash"] == r.get("hash")][0]
+    check("foto de la galería sin enderezar: se comprueba la zona fija", "nombres_sin_tapar" in fl, fl)
     # ---- Corregir cifras a mano: la foto está bien, pero se copiaron mal dos candidaturas
     mcor = [m[0] for m in json.load(open("public/data/mesas/12.json"))["mesas"] if not m[0].startswith("12-002-")][200]
     s, r = post_envio(cifras_ain(PP=29, PSOE=21), variante=960, ip="10.96.0.1", mesa=mcor); hcor = r["hash"]; cron()

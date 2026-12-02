@@ -321,6 +321,11 @@ la foto final como siempre. La cámara normal sigue disponible como segunda opci
   «EL/LA PRESIDENTE/A» arriba a la izquierda (`PROVINCIAS_PRESIDENCIA_ARRIBA` en `asistente.js`) se tapa también esa
   parte de la columna.
 - Las fotos llevan la marca `asistente` o, si se hicieron sin reconocer el acta, `asistente_sin_reconocer`. Cuentan igual.
+- Con el asistente activado, las fotos hechas con la cámara normal o elegidas de la galería también se enderezan
+  (`prepararFoto` en `asistente.js`): se busca el acta por la rejilla y por el papel, se prueba también del revés y
+  tumbada, y solo se acepta si, una vez enderezada, la rejilla de candidaturas queda justo en su sitio y el acta está
+  derecha. Entonces se tapa solo la columna de nombres y firmas ajustada a la rejilla, y el envío lleva `enderezada`
+  para que el servidor compruebe esa zona. Si no se reconoce, la foto se queda como estaba, con la zona fija.
 - Prueba automática: `python3 test/asistente_test.py`, con el servidor arrancado con `--var ASISTENTE:1` y ffmpeg
   instalado. Fabrica un vídeo que hace de cámara a partir de la foto de prueba.
 
