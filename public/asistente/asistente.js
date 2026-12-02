@@ -9,7 +9,7 @@
 //
 // Si el acta no se reconoce en un rato, se ofrece «Hacer la foto igualmente» (la foto se envía sin enderezar y con
 // una marca para revisarla). Si la cámara no se puede abrir, la página sigue ofreciendo la cámara normal.
-import { evaluarHoja, evaluar, enderezar, proyector, zonasTapado, zonasAjustadas, buscarHojaPorLineas, buscarRejilla, reducir, mejorSentido, A4, MENSAJES, SILUETA } from "./detector.js";
+import { evaluarHoja, evaluar, enderezar, proyector, zonasTapado, zonasAjustadas, buscarHojaPorLineas, buscarRejillaEnderezada, reducir, mejorSentido, REJILLA, A4, MENSAJES, SILUETA } from "./detector.js";
 export { zonasTapado };
 
 // Provincias donde el acta lleva «EL/LA PRESIDENTE/A» arriba a la izquierda, por encima de la zona tapada habitual
@@ -44,7 +44,8 @@ const LADO_MAX_FOTO = 2600;
 // acta derecha está hacia el 44 % del ancho de la rejilla; del revés, hacia el 56 %. Se compara lo oscura que es cada
 // franja vertical (en la mitad de abajo de la rejilla) con lo que la rodea.
 export function actaBienEnderezada(recta) {
-  const m = reducir(recta, 900), b = buscarRejilla(m); if (!b.ok) return false;
+  const b = buscarRejillaEnderezada(recta); if (!b.ok) return false;
+  const m = reducir(recta, Math.max(b.w, b.h));
   const [tl, tr, br, bl] = b.rej, W = b.w, H = b.h;
   const izq = (tl[0] + bl[0]) / 2 / W, der = (tr[0] + br[0]) / 2 / W, arriba = (tl[1] + tr[1]) / 2 / H, abajo = (bl[1] + br[1]) / 2 / H;
   if (izq < 0.2 || izq > 0.38 || der < 0.85 || der - izq < 0.5 || arriba < 0.2 || arriba > 0.41 || abajo < 0.85) return false;
@@ -80,14 +81,37 @@ export function prepararFoto(imagen) {
     return null;
   } catch (err) { return null; }
 }
+// El acta tiene que estar casi entera dentro de la foto: puede faltar algo del margen (como mucho un 12 % de la hoja),
+// pero la rejilla de candidaturas tiene que verse toda. Si no, lo encontrado es otra cosa o un trozo del acta.
+function dentroDeLaFoto(esq, giro, w, h) {
+  const P = proyector(esq, giro), fuera = (fx, fy) => { const [x, y] = P(fx, fy); return x < -2 || y < -2 || x > w + 2 || y > h + 2; };
+  let hoja = 0, rejilla = 0, n = 0;
+  for (let i = 0; i <= 20; i++) for (let j = 0; j <= 20; j++) {
+    const fx = i / 20, fy = j / 20; n++; if (fuera(fx, fy)) hoja++;
+    if (fuera(REJILLA.izq + (REJILLA.der - REJILLA.izq) * fx, REJILLA.arriba + (REJILLA.abajo - REJILLA.arriba) * fy)) rejilla++;
+  }
+  return hoja / n <= 0.12 && rejilla === 0;
+}
+// Franja vertical de una imagen, de la columna x0 a la x1
+function recortar(img, x0, x1) {
+  const w = x1 - x0, o = new Uint8ClampedArray(w * img.height * 4);
+  for (let y = 0; y < img.height; y++) o.set(img.data.subarray((y * img.width + x0) * 4, (y * img.width + x1) * 4), y * w * 4);
+  return { data: o, width: w, height: img.height };
+}
 function enderezarPixeles(todo) {
   const w = todo.width;
   const aTodo = (img, esq) => { const k = w / img.width; return esq.map(([a, b]) => [a * k, b * k]); };
   // Esquinas posibles del acta: 1) por las líneas de la rejilla (sirve también sobre fondo blanco; en una foto ya
   // hecha se acepta aunque el margen de arriba quede fuera: lo que falte sale en blanco) y 2) por el papel.
   const candidatas = [];
-  // (las líneas se buscan con dos tamaños de imagen: según la foto, salen mejor en uno o en otro)
-  for (const lado of [900, 480]) { const m = reducir(todo, lado), l = buscarHojaPorLineas(m); if (l.ok) candidatas.push(aTodo(m, l.esquinas)); }
+  // (las líneas se buscan con dos tamaños de imagen: según la foto, salen mejor en uno o en otro). Si la foto es
+  // apaisada, también en cada mitad: muchas veces se fotografía el pliego entero, con el acta en una de sus mitades.
+  const trozos = [[0, 1]]; if (todo.width > todo.height * 1.15) trozos.push([0, 0.6], [0.4, 1]);
+  for (const [a, b] of trozos) {
+    const t = a === 0 && b === 1 ? todo : recortar(todo, Math.round(a * w), Math.round(b * w)), dx = Math.round(a * w);
+    for (const lado of [900, 480]) { const m = reducir(t, lado), l = buscarHojaPorLineas(m);
+      if (l.ok) { const k2 = t.width / m.width; candidatas.push(l.esquinas.map(([x, y]) => [x * k2 + dx, y * k2])); } }
+  }
   const peq = reducir(todo, 360), med = reducir(todo, 1280), hp = evaluarHoja(peq).hoja;
   if (hp && hp.ok) candidatas.push(aTodo(peq, hp.esquinas));
   const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]), k = med.width / w, alto = Math.round(ANCHO_FOTO * A4);
@@ -100,6 +124,7 @@ function enderezarPixeles(todo) {
     // está derecha; si no, se prueba media vuelta. Si nada cuadra, la foto no se toca (mejor la zona fija de siempre
     // que tapar mal).
     for (const g of [est.giro, (est.giro + 2) % 4]) {
+      if (!dentroDeLaFoto(esq, g, todo.width, todo.height)) continue;
       const recta = enderezar(todo, esq, ANCHO_FOTO, alto, g);
       if (!actaBienEnderezada(recta)) continue;
       const z = zonasAjustadas(recta, ZONA_FIJA);

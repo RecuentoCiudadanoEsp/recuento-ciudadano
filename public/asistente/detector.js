@@ -236,13 +236,16 @@ export function buscarRejilla(img) {
   // alto en la imagen) y con muchas filas que empiezan en él
   const izqs = puntuadas.filter(c => c !== der && xm(der.v) - xm(c.v) > der.v.largo * 0.45 && xm(der.v) - xm(c.v) < der.v.largo * 1.15);
   if (!izqs.length || der.fin < 4) return no;
-  // (la columna de los números de fila tiene dos líneas casi juntas donde empiezan filas: vale la de más a la izquierda)
-  const masFilas = Math.max(...izqs.map(c => c.ini)); if (masFilas < 4) return no;
-  const izqC = izqs.filter(c => c.ini >= masFilas * 0.5).reduce((p, q) => xm(q.v) < xm(p.v) ? q : p);
-  const izq = izqC.v, derL = der.v;
+  // De los candidatos, cuenta el número de filas que van de él al borde derecho (así no se confunde con el borde del
+  // papel o de la imagen, donde también «empiezan» otras líneas). La columna de los números de fila tiene dos líneas
+  // casi juntas donde empiezan filas: de las que tienen casi tantas, vale la de más a la izquierda.
+  const derL = der.v, acaban = filas(derL, "b");
+  izqs.forEach(c => { c.cruzan = filas(c.v, "a").filter(l => acaban.includes(l)); });
+  const masCruzan = Math.max(...izqs.map(c => c.cruzan.length)); if (masCruzan < 3) return no;
+  const izqC = izqs.filter(c => c.cruzan.length >= masCruzan * 0.6).reduce((p, q) => xm(q.v) < xm(p.v) ? q : p);
+  const izq = izqC.v;
   // arriba y abajo: entre las filas que van de un borde al otro, la más alta y la más baja
-  const cruzan = filas(izq, "a").filter(l => filas(derL, "b").includes(l));
-  if (cruzan.length < 3) return no;
+  const cruzan = izqC.cruzan;
   let abajo = cruzan.reduce((p, q) => ym(q) > ym(p) ? q : p); const arriba = cruzan.reduce((p, q) => ym(q) < ym(p) ? q : p);
   // si la última fila no se ha visto, los bordes verticales de la rejilla bajan más: se usa su final
   const fin = Math.min(yMax(izq), yMax(derL));
@@ -458,6 +461,18 @@ export function zonasTapado(fija, presidenciaArriba = false) {
   return zonas;
 }
 
+// La rejilla en una foto ya enderezada: se prueba con varios tamaños de imagen (según el grosor de las líneas y la
+// letra, sale mejor en uno o en otro) y vale el primero en que aparece más o menos donde va en el acta.
+export function buscarRejillaEnderezada(img) {
+  for (const lado of [900, 700, 1100]) {
+    const b = buscarRejilla(reducir(img, lado)); if (!b.ok) continue;
+    const [tl, tr, br, bl] = b.rej, izq = Math.max(tl[0], bl[0]) / b.w, der = Math.min(tr[0], br[0]) / b.w;
+    const arriba = Math.min(tl[1], tr[1]) / b.h, abajo = Math.max(bl[1], br[1]) / b.h;
+    if (izq >= 0.18 && izq <= 0.38 && der >= 0.85 && arriba >= 0.2 && arriba <= 0.45 && abajo >= 0.85) return b;
+  }
+  return { ok: false, motivo: "sin_rejilla" };
+}
+
 // ---------------------------------------------------------------- 4 bis. qué tapar, ajustado a la foto hecha
 // Con la foto ya hecha y enderezada se vuelve a buscar la rejilla con calma (imagen de 900 px) y la zona tapada se
 // ajusta a ella: desde la izquierda hasta el borde izquierdo de la rejilla, y desde el principio de la tabla de
@@ -466,7 +481,7 @@ export function zonasTapado(fija, presidenciaArriba = false) {
 // se usan las zonas de siempre. Devuelve los rectángulos y si se han podido ajustar.
 export function zonasAjustadas(img, fija, presidenciaArriba = false) {
   const reserva = { zonas: zonasTapado(fija, presidenciaArriba), ajustadas: false };
-  const m = reducir(img, 900), b = buscarRejilla(m); if (!b.ok) return reserva;
+  const b = buscarRejillaEnderezada(img); if (!b.ok) return reserva;
   const [tl, tr, br, bl] = b.rej, W = b.w, H = b.h;
   const izq = Math.max(tl[0], bl[0]) / W, arriba = Math.min(tl[1], tr[1]) / H, abajo = Math.max(bl[1], br[1]) / H, der = Math.min(tr[0], br[0]) / W;
   // la rejilla tiene que estar más o menos donde se espera en un acta derecha y enderezada
