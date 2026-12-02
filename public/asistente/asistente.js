@@ -9,7 +9,7 @@
 //
 // Si el acta no se reconoce en un rato, se ofrece «Hacer la foto igualmente» (la foto se envía sin enderezar y con
 // una marca para revisarla). Si la cámara no se puede abrir, la página sigue ofreciendo la cámara normal.
-import { evaluarHoja, evaluar, enderezar, proyector, zonasTapado, zonasAjustadas, buscarHojaPorLineas, A4, MENSAJES, SILUETA } from "./detector.js";
+import { evaluarHoja, evaluar, enderezar, proyector, zonasTapado, zonasAjustadas, buscarHojaPorLineas, buscarRejilla, reducir, mejorSentido, A4, MENSAJES, SILUETA } from "./detector.js";
 export { zonasTapado };
 
 // Provincias donde el acta lleva «EL/LA PRESIDENTE/A» arriba a la izquierda, por encima de la zona tapada habitual
@@ -32,6 +32,85 @@ const ZONA_FIJA = [[0, 0.27, 0.29, 0.7]];
 // La comprobación en segundo plano es más lenta en el móvil que en el ordenador: su resultado se da por bueno durante
 // este tiempo (si va por las líneas de la rejilla, que no tienen seguimiento rápido)
 const MS_VALE_LENTO = 3000;
+
+// Foto ya hecha (de la galería o de la cámara normal): busca el acta, la endereza y ajusta lo que hay que tapar, igual
+// que el asistente después de hacer la foto. Solo se da por buena si, una vez enderezada, la rejilla de candidaturas
+// aparece donde debe; si no, devuelve null y la foto se queda como estaba (con la zona fija de siempre).
+// «imagen» es cualquier cosa que se pueda dibujar en un canvas (por ejemplo, un ImageBitmap).
+const LADO_MAX_FOTO = 2600;
+// Comprueba la foto ya enderezada: la rejilla de candidaturas tiene que estar más o menos donde va en el acta (a la
+// derecha, empezando por debajo de los recuadros de arriba y llegando casi al pie) y el acta tiene que estar derecha.
+// Para saber si está derecha se mira, dentro de la rejilla, la línea vertical entre «Candidaturas» y «En letra»: en el
+// acta derecha está hacia el 44 % del ancho de la rejilla; del revés, hacia el 56 %. Se compara lo oscura que es cada
+// franja vertical (en la mitad de abajo de la rejilla) con lo que la rodea.
+export function actaBienEnderezada(recta) {
+  const m = reducir(recta, 900), b = buscarRejilla(m); if (!b.ok) return false;
+  const [tl, tr, br, bl] = b.rej, W = b.w, H = b.h;
+  const izq = (tl[0] + bl[0]) / 2 / W, der = (tr[0] + br[0]) / 2 / W, arriba = (tl[1] + tr[1]) / 2 / H, abajo = (bl[1] + br[1]) / 2 / H;
+  if (izq < 0.2 || izq > 0.38 || der < 0.85 || der - izq < 0.5 || arriba < 0.2 || arriba > 0.41 || abajo < 0.85) return false;
+  const d = m.data, col = new Float32Array(W), y0 = Math.round(H * (arriba + 0.6 * (abajo - arriba))), y1 = Math.round(H * (abajo - 0.02));
+  for (let y = y0; y < y1; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 4; col[x] += 255 - (d[i] + d[i + 1] + d[i + 2]) / 3; }
+  const pico = f => { const c = Math.round((izq + f * (der - izq)) * W), a = Math.round(0.012 * W), r = Math.round(0.035 * W);
+    let mx = 0; for (let x = c - a; x <= c + a; x++) mx = Math.max(mx, col[x] || 0);
+    const alrededor = []; for (let x = c - r; x <= c + r; x++) if (Math.abs(x - c) > a) alrededor.push(col[x] || 0);
+    alrededor.sort((p, q) => p - q); return mx - alrededor[alrededor.length >> 1]; };
+  const derecha = pico(0.445), reves = pico(0.555);
+  return derecha > 0 && derecha > 1.5 * Math.max(0, reves);
+}
+// Dibuja la imagen girada «vueltas» cuartos de vuelta (en el sentido de las agujas del reloj), con el lado mayor
+// como mucho de «lado» píxeles, y devuelve sus píxeles
+function pixelesGirados(imagen, vueltas, lado) {
+  const s = Math.min(1, lado / Math.max(imagen.width, imagen.height));
+  const w0 = Math.round(imagen.width * s), h0 = Math.round(imagen.height * s), tumbada = vueltas % 2 === 1;
+  const c = document.createElement("canvas"); c.width = tumbada ? h0 : w0; c.height = tumbada ? w0 : h0;
+  const x = c.getContext("2d", { willReadFrequently: true });
+  x.translate(c.width / 2, c.height / 2); x.rotate(vueltas * Math.PI / 2); x.drawImage(imagen, -w0 / 2, -h0 / 2, w0, h0);
+  return x.getImageData(0, 0, c.width, c.height);
+}
+export function prepararFoto(imagen) {
+  try {
+    // Lo normal es que la foto venga derecha. Si no se reconoce, se prueba del revés y tumbada a un lado y al otro,
+    // pero solo si en esa posición aparecen las líneas de la rejilla (comprobarlo con una imagen pequeña es rápido).
+    for (const vueltas of [0, 2, 1, 3]) {
+      if (vueltas) { const m = pixelesGirados(imagen, vueltas, 900);
+        if (!buscarHojaPorLineas(m).ok && !buscarHojaPorLineas(reducir(m, 480)).ok) continue; }
+      const r = enderezarPixeles(pixelesGirados(imagen, vueltas, LADO_MAX_FOTO));
+      if (r) return r;
+    }
+    return null;
+  } catch (err) { return null; }
+}
+function enderezarPixeles(todo) {
+  const w = todo.width;
+  const aTodo = (img, esq) => { const k = w / img.width; return esq.map(([a, b]) => [a * k, b * k]); };
+  // Esquinas posibles del acta: 1) por las líneas de la rejilla (sirve también sobre fondo blanco; en una foto ya
+  // hecha se acepta aunque el margen de arriba quede fuera: lo que falte sale en blanco) y 2) por el papel.
+  const candidatas = [];
+  // (las líneas se buscan con dos tamaños de imagen: según la foto, salen mejor en uno o en otro)
+  for (const lado of [900, 480]) { const m = reducir(todo, lado), l = buscarHojaPorLineas(m); if (l.ok) candidatas.push(aTodo(m, l.esquinas)); }
+  const peq = reducir(todo, 360), med = reducir(todo, 1280), hp = evaluarHoja(peq).hoja;
+  if (hp && hp.ok) candidatas.push(aTodo(peq, hp.esquinas));
+  const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]), k = med.width / w, alto = Math.round(ANCHO_FOTO * A4);
+  for (const esq of candidatas) {
+    // 3) el sentido, con la estructura del acta (columna de firmas a la izquierda, columna «En número» a la derecha)
+    const apaisada = d(esq[0], esq[1]) + d(esq[3], esq[2]) > d(esq[0], esq[3]) + d(esq[1], esq[2]);
+    const est = mejorSentido(med, esq.map(([a, b]) => [a * k, b * k]), apaisada, 480);
+    if (est.puntos < 0.7) continue;
+    // 4) se endereza y se comprueba que la rejilla de candidaturas queda justo donde está en el acta y que el acta
+    // está derecha; si no, se prueba media vuelta. Si nada cuadra, la foto no se toca (mejor la zona fija de siempre
+    // que tapar mal).
+    for (const g of [est.giro, (est.giro + 2) % 4]) {
+      const recta = enderezar(todo, esq, ANCHO_FOTO, alto, g);
+      if (!actaBienEnderezada(recta)) continue;
+      const z = zonasAjustadas(recta, ZONA_FIJA);
+      if (!z.ajustadas) continue;
+      const salida = document.createElement("canvas"); salida.width = ANCHO_FOTO; salida.height = alto;
+      salida.getContext("2d").putImageData(new ImageData(recta.data, ANCHO_FOTO, alto), 0, 0);
+      return { canvas: salida, zonas: z.zonas };
+    }
+  }
+  return null;
+}
 
 // Abre el asistente. Devuelve una promesa con { canvas, reconocida, zonas } o null si la persona lo cierra.
 // «zonas» son los rectángulos que hay que tapar, ajustados a la foto (null si la foto no se ha podido enderezar).
