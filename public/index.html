@@ -1463,6 +1463,11 @@ function tablaDisc(caso,cands,porMesa,id){ const sig=Object.fromEntries(cands.ma
   const celdas=f=>varias?conActa.map(m=>`<td${esta(m)}>${fmt(val(porMesa[m.id],f.k,f.cod))}</td>`).join(""):"";
   return `<div class="tablewrap"><table class="comp${varias?" porMesa":""}"><tr><th></th>${cabMesas}<th>${titA}</th><th>Interior</th><th>${completa?"Dif.":"Resta"}</th></tr>`+[...filas,...cf].map(f=>{ const mal=completa?f.r!==0:f.r<0;
     return `<tr${mal?' class="difiere"':""}><td>${f.cand?`<i class="cuad" style="background:${colorPartido(f.t)}"></i>`:""}${esc(f.t).replace("+","+<wbr>")}</td>${celdas(f)}<td>${varias?`<b>${fmt(f.a)}</b>`:fmt(f.a)}</td><td>${fmt(f.o)}</td><td>${completa?(f.r?conSigno(f.r):"="):fmt(f.r)}</td></tr>`; }).join("")+`</table></div>`; }
+// Actas que, tal como están escritas en el papel, no cuadran: los votantes anotados no coinciden con la suma de los votos.
+// Se apuntan a mano tras mirar la foto. Las cifras de la web son las de los votos; el aviso cuenta lo que pone el acta.
+const ACTAS_SIN_CUADRAR={"28-079-05-065-B":{votantes:400,suma:397}};
+const avisoSinCuadrar=mesas=>mesas.filter(m=>ACTAS_SIN_CUADRAR[m.id]).map(m=>{ const a=ACTAS_SIN_CUADRAR[m.id];
+  return `<div class="banner b-warn" style="margin:8px 0"><b>⚠ El acta de la mesa ${m.id.split("-")[4]} ya no cuadraba al firmarse.</b> Anota ${fmt(a.votantes)} votantes, pero sus votos (con blancos y nulos) suman ${fmt(a.suma)}: ${fmt(Math.abs(a.votantes-a.suma))} sin explicar. En las cifras de esta página figuran ${fmt(a.suma)}, la suma de los votos.</div>`; }).join("");
 function bloqueDisc(caso,id,cands,d,porMesa){ if(!caso) return ""; const x=DISC[caso.tipo]; const pt=caso.secc.split("-");
   const otras=caso.mesas.filter(m=>!m.acta); const letra=m=>"mesa "+m.id.split("-")[4];
   // Cada mesa de la sección enlaza a su propia ficha
@@ -1475,6 +1480,7 @@ function bloqueDisc(caso,id,cands,d,porMesa){ if(!caso) return ""; const x=DISC[
     coincide:`<b>✓ Coincide con el dato de Interior.</b> ${unaMesa?"":`Se compara la suma de las ${caso.mesas.length} mesas de la sección, todas con acta verificada.`}`}[caso.tipo];
   const subir=caso.tipo==="completar"&&abierto()?otras.filter(m=>!m.estado).map(m=>`<a class="btn small" href="#enviar=${encodeURIComponent(m.id)}">¿Tienes la foto del acta de la ${letra(m)}? Súbela</a>`).join(" "):"";
   return `<div class="card" style="margin-bottom:14px"><h2>${caso.nivel==="mesa"?"Comparación con el dato oficial":"Comparación con el dato oficial de la sección"}</h2>
+    ${avisoSinCuadrar(caso.mesas)}
     <div class="banner ${x.cls}" style="margin:8px 0">${frase}</div>
     ${unaMesa?(caso.nivel==="seccion"?`<p class="meta" style="margin:4px 0">Esta sección censal tiene una sola mesa, así que su dato oficial es el de esta mesa.</p>`:""):`<p class="meta" style="margin:4px 0">Sección ${seccTxt(pt[2])} (distrito ${Number(pt[1])}): ${lista}.</p><div class="row" style="margin:8px 0">${caso.mesas.filter(m=>m.id!==id).map(m=>`<a class="btn small" href="#mesa=${m.id}">Ver la mesa ${m.id.split("-")[4]} →</a>`).join("")}</div>`}
     ${tablaDisc(caso,cands,porMesa,id)}${subir?`<div class="row" style="margin-top:10px">${subir}</div>`:""}
