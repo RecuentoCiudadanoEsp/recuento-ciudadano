@@ -534,7 +534,7 @@ export const MENSAJES = {
   comprobando: "Comprobando que es el acta…",
   ok: "¡Encaja! No te muevas…",
 };
-export const MIN_NITIDEZ = 60;
+export const MIN_NITIDEZ = 40;
 // Primera parte, rápida: la hoja (se puede hacer en cada fotograma, con una imagen pequeña)
 export function evaluarHoja(peq) { return revisarHoja(buscarHoja(peq)); }
 // Comprobaciones de la hoja encontrada (por el papel o por las líneas): si se ve entera, de frente y con forma de A4
@@ -566,11 +566,11 @@ export function evaluarHojaCompleta(peq, med) {
 export function evaluarEstructura(med, esq, apaisada, soloDerecha = false) {
   const r = (estado, extra = {}) => ({ estado, mensaje: MENSAJES[estado], ...extra });
   const est = mejorSentido(med, esq, apaisada, 480, soloDerecha);
-  if (est.puntos < 0.7) return r("estructura", { est });
+  if (est.puntos < 0.6) return r("estructura", { est });
   const recta = enderezar(med, esq, 480, Math.round(480 * A4), est.giro);
   const nit = nitidez(recta, est), ref = reflejos(recta, est);
   if (nit < MIN_NITIDEZ) return r("borrosa", { est, nit });
-  if (ref > 0.05) return r("reflejo", { est, nit, ref });
+  if (ref > 0.12) return r("reflejo", { est, nit, ref });
   return r("ok", { est, nit, ref });
 }
 export function evaluar(peq, med) {
