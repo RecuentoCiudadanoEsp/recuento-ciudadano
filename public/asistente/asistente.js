@@ -17,10 +17,13 @@ export { zonasTapado };
 export const PROVINCIAS_PRESIDENCIA_ARRIBA = ["24"];
 
 const ANCHO_FOTO = 1600;            // ancho de la foto enderezada (el alto sale de la proporción del A4)
-const SEGUNDOS_PARA_FORZAR = 15;    // cuándo se ofrece «Hacer la foto igualmente»
-const MS_QUIETO = 500;              // tiempo con el acta reconocida y quieta antes de hacer la foto sola
+const SEGUNDOS_PARA_FORZAR = 6;     // cuándo se ofrece «Hacer la foto igualmente»
+const MS_QUIETO = 300;              // tiempo con el acta reconocida y quieta antes de hacer la foto sola
+const MS_SIN_ESPERAR_QUIETO = 1500; // pasado este tiempo en verde, la foto se hace aunque el móvil se mueva un poco
 const TOLERANCIA = 0.07;            // cuánto puede haberse movido la hoja para dar por buena la última comprobación
-const MS_GRACIA = 400;              // un fallo suelto del seguimiento no quita el verde si dura menos que esto
+const MS_GRACIA = 1000;             // un fallo suelto del seguimiento no quita el verde si dura menos que esto
+const MS_VERDE = 4000;              // una vez en verde, se mantiene este tiempo mientras la hoja siga en el mismo sitio
+const TOLERANCIA_VERDE = 0.12;      // cuánto puede moverse la hoja sin perder el verde
 const VERDE = "46,160,90", AMARILLO = "232,182,60", ROJO = "163,64,46";
 
 export const disponible = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
@@ -174,6 +177,8 @@ export function abrir() {
     let pendiente = false, ultimoEnvio = 0, idEnvio = 0;
     let okDesde = 0;              // desde cuándo está todo bien y quieto
     let ultimoBueno = 0;          // última vez que el seguimiento encontró la hoja
+    let verde = null;             // última comprobación buena: { r, esq, t } (para no volver al amarillo por nada)
+    let noEsActa = 0;             // comprobaciones seguidas que dicen que lo que se ve no es el acta
     let dibujadas = null;         // esquinas que se están dibujando (se acercan poco a poco a las reales)
 
     // ---------- trabajo en segundo plano (si el navegador no lo permite, se hace aquí mismo)
@@ -183,6 +188,9 @@ export function abrir() {
       pendiente = false; if (id !== idEnvio) return; const k = video.videoWidth / cMed.width;
       if (r.hoja && r.hoja.esquinas) r.hoja = { ...r.hoja, esquinas: r.hoja.esquinas.map(([x, y]) => [x * k, y * k]) };
       lentoAnt = lento; lento = { ...r, t: Date.now() };
+      if (r.estado === "ok" && r.hoja && r.hoja.esquinas) { verde = { r: lento, esq: r.hoja.esquinas, t: lento.t }; noEsActa = 0; }
+      // solo se quita el verde si dos comprobaciones seguidas dicen que lo que se ve no es el acta
+      else if ((r.estado === "estructura" || r.estado === "buscar") && ++noEsActa >= 2) verde = null;
     }
     function comprobar() {
       const w = video.videoWidth, h = video.videoHeight, s = 1280 / Math.max(w, h);
@@ -216,6 +224,17 @@ export function abrir() {
 
     // ---------- estado actual, juntando el seguimiento y la última comprobación
     function estado() {
+      // Una vez en verde, sigue en verde unos segundos mientras la hoja no se mueva mucho, aunque alguna comprobación
+      // posterior salga peor (un reflejo, un fotograma algo movido): así no salta al amarillo a la mínima.
+      if (verde && Date.now() - verde.t < MS_VERDE) {
+        const lado = Math.max(video.videoWidth, video.videoHeight);
+        // vale que el seguimiento rápido o la última comprobación vean la hoja cerca de donde estaba (aunque pidan algo)
+        const porPapel = !!(rapido && rapido.hoja && rapido.hoja.esquinas
+          && distancia(verde.esq, rapido.hoja.esquinas, lado) < TOLERANCIA_VERDE);
+        const porLineas = !!(lento && lento.hoja && lento.hoja.esquinas
+          && distancia(verde.esq, lento.hoja.esquinas, lado) < TOLERANCIA_VERDE);
+        if (porPapel || porLineas) return { ...verde.r, hoja: porPapel ? rapido.hoja : verde.r.hoja, esquinasFinas: porPapel ? rapido.hoja.esquinas : verde.esq };
+      }
       // Si la comprobación en segundo plano ha encontrado el acta por las líneas de la rejilla (por ejemplo, sobre un
       // fondo blanco, donde el papel no se distingue), manda ella: el seguimiento rápido solo mira el papel.
       if (lento && lento.hoja && lento.hoja.porLineas && Date.now() - lento.t < MS_VALE_LENTO) return { ...lento, esquinasFinas: lento.hoja.esquinas };
@@ -225,7 +244,7 @@ export function abrir() {
       if (rapido.estado !== "hoja") return rapido;
       const lado = Math.max(video.videoWidth, video.videoHeight);
       // la comprobación vale si se hizo hace poco y con la hoja casi en el mismo sitio
-      if (lento && Date.now() - lento.t < 1500) {
+      if (lento && Date.now() - lento.t < 3000) {
         const esq = lento.hoja && lento.hoja.esquinas;
         if (esq && distancia(esq, rapido.hoja.esquinas, lado) < TOLERANCIA) return { ...lento, hoja: rapido.hoja, esquinasFinas: esq };
       }
@@ -257,7 +276,7 @@ export function abrir() {
         mensaje(e.mensaje || MENSAJES.buscar, e.estado === "ok" ? VERDE : e.hoja && e.hoja.ok ? AMARILLO : ROJO);
         $(".asis-disparo").disabled = e.estado !== "ok";
         if ((Date.now() - inicio) / 1000 > SEGUNDOS_PARA_FORZAR) $(".asis-forzar").hidden = false;
-        if (okDesde && quieto && Date.now() - okDesde > MS_QUIETO) { hacerFoto(false); return; }
+        if (okDesde && ((quieto && Date.now() - okDesde > MS_QUIETO) || Date.now() - okDesde > MS_SIN_ESPERAR_QUIETO)) { hacerFoto(false, e); return; }
       }
       setTimeout(seguir, 30);
     }
@@ -315,14 +334,14 @@ export function abrir() {
     // Con el acta reconocida, se endereza con lo encontrado. Si se ha hecho «igualmente», se vuelve a buscar el acta
     // con calma en la foto ya hecha (por la rejilla y, si no, por el papel) y, si aparece, también se endereza.
     // Después, sobre la foto enderezada, se ajusta lo que hay que tapar a donde de verdad está la rejilla.
-    async function hacerFoto(forzada) {
+    async function hacerFoto(forzada, e0) {
       if (haciendo) return; haciendo = true;
       const fondo = document.createElement("div"); fondo.className = "asis-hecho"; fondo.textContent = "Preparando la foto…"; $(".asis-vista").appendChild(fondo);
       await new Promise(r => setTimeout(r, 30));
       const w = video.videoWidth, h = video.videoHeight, [total, ct] = lienzo(); total.width = w; total.height = h; ct.drawImage(video, 0, 0, w, h);
       const pequena = lado => { const s = lado / Math.max(w, h); cPeq.width = Math.round(w * s); cPeq.height = Math.round(h * s); xPeq.drawImage(total, 0, 0, cPeq.width, cPeq.height); return xPeq.getImageData(0, 0, cPeq.width, cPeq.height); };
       const aVideo = esq => { const k = w / cPeq.width; return esq.map(([x, y]) => [x * k, y * k]); };
-      const e = estado(); let esq = null, giro = 0;
+      const e = e0 || estado(); let esq = null, giro = 0;
       if (!forzada && e.estado === "ok") {
         esq = e.esquinasFinas || e.hoja.esquinas; giro = e.est.giro;
         // esquinas precisas de este mismo fotograma, si salen parecidas
@@ -335,12 +354,20 @@ export function abrir() {
         if (l.ok && !l.cortaActa) esq = aVideo(l.esquinas);
         else { const f = evaluarHoja(pequena(360)); if (f.estado === "hoja") esq = aVideo(f.hoja.esquinas); }
       }
-      if (!esq) { terminar({ canvas: total, reconocida: false, zonas: null }); return; }
-      const alto = Math.round(ANCHO_FOTO * A4), recta = enderezar(ct.getImageData(0, 0, w, h), esq, ANCHO_FOTO, alto, giro);
-      const [salida, cs] = lienzo(); salida.width = ANCHO_FOTO; salida.height = alto;
-      cs.putImageData(new ImageData(recta.data, ANCHO_FOTO, alto), 0, 0);
-      const z = zonasAjustadas(recta, ZONA_FIJA);
-      terminar({ canvas: salida, reconocida: !forzada || z.ajustadas, zonas: z.zonas });
+      const pixeles = ct.getImageData(0, 0, w, h);
+      let salida = null, z = null;
+      if (esq) {
+        const alto = Math.round(ANCHO_FOTO * A4), recta = enderezar(pixeles, esq, ANCHO_FOTO, alto, giro);
+        let cs; [salida, cs] = lienzo(); salida.width = ANCHO_FOTO; salida.height = alto;
+        cs.putImageData(new ImageData(recta.data, ANCHO_FOTO, alto), 0, 0);
+        z = zonasAjustadas(recta, ZONA_FIJA);
+        if (z.ajustadas) { terminar({ canvas: salida, reconocida: true, zonas: z.zonas }); return; }
+      }
+      // Si así no ha cuadrado, se busca el acta en la foto igual que en una foto de la galería (más a fondo)
+      const g = enderezarPixeles(pixeles);
+      if (g) { terminar({ canvas: g.canvas, reconocida: true, zonas: g.zonas }); return; }
+      if (salida) terminar({ canvas: salida, reconocida: !forzada, zonas: z.zonas });
+      else terminar({ canvas: total, reconocida: false, zonas: null });
     }
   });
 }
