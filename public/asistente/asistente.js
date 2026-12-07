@@ -73,11 +73,9 @@ function pixelesGirados(imagen, vueltas, lado) {
 }
 export function prepararFoto(imagen) {
   try {
-    // Lo normal es que la foto venga derecha. Si no se reconoce, se prueba del revés y tumbada a un lado y al otro,
-    // pero solo si en esa posición aparecen las líneas de la rejilla (comprobarlo con una imagen pequeña es rápido).
+    // Lo normal es que la foto venga derecha. Si no se reconoce, se prueba del revés y tumbada a un lado y al otro
+    // (mucha gente hace la foto con el móvil girado sin darse cuenta).
     for (const vueltas of [0, 2, 1, 3]) {
-      if (vueltas) { const m = pixelesGirados(imagen, vueltas, 900);
-        if (!buscarHojaPorLineas(m).ok && !buscarHojaPorLineas(reducir(m, 480)).ok) continue; }
       const r = enderezarPixeles(pixelesGirados(imagen, vueltas, LADO_MAX_FOTO));
       if (r) return r;
     }
@@ -101,7 +99,9 @@ function recortar(img, x0, x1) {
   for (let y = 0; y < img.height; y++) o.set(img.data.subarray((y * img.width + x0) * 4, (y * img.width + x1) * 4), y * w * 4);
   return { data: o, width: w, height: img.height };
 }
-function enderezarPixeles(todo) {
+// Busca el acta en «todo» y, si la encuentra y cuadra, la devuelve enderezada con las zonas que hay que tapar.
+// «grande» (opcional) da la misma foto a más tamaño, para sacar de ella la foto final.
+function enderezarPixeles(todo, grande) {
   const w = todo.width;
   const aTodo = (img, esq) => { const k = w / img.width; return esq.map(([a, b]) => [a * k, b * k]); };
   // Esquinas posibles del acta: 1) por las líneas de la rejilla (sirve también sobre fondo blanco; en una foto ya
@@ -132,8 +132,10 @@ function enderezarPixeles(todo) {
       if (!actaBienEnderezada(recta)) continue;
       const z = zonasAjustadas(recta, ZONA_FIJA);
       if (!z.ajustadas) continue;
+      let final = recta;
+      if (grande) { const G = grande(), k = G.width / todo.width; final = enderezar(G, esq.map(([a, b]) => [a * k, b * k]), ANCHO_FOTO, alto, g); }
       const salida = document.createElement("canvas"); salida.width = ANCHO_FOTO; salida.height = alto;
-      salida.getContext("2d").putImageData(new ImageData(recta.data, ANCHO_FOTO, alto), 0, 0);
+      salida.getContext("2d").putImageData(new ImageData(final.data, ANCHO_FOTO, alto), 0, 0);
       return { canvas: salida, zonas: z.zonas };
     }
   }
